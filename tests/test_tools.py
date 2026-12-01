@@ -214,3 +214,14 @@ def test_hoi_tinh_cu_ra_van_ban_tinh_moi_sau_sap_xep(conn):
     assert "87/2099/NQ-HĐND" in out  # văn bản TP.HCM sau sắp xếp áp dụng cho địa bàn Bình Dương cũ
     assert "01/2020/NQ-HĐND" not in out  # văn bản TP.HCM cũ chỉ áp dụng địa bàn TP.HCM cũ
     assert "tỉnh Bình Dương" in out and "tỉnh Đồng Nai" not in out
+
+
+def test_tu_viet_tat_trong_tim_kiem(conn):
+    q = tools._fts_query("NLĐ nghỉ việc", mode="or")
+    assert '("nld" OR "nguoi lao dong")' in q
+    # cụm đầy đủ cũng tìm cả dạng viết tắt
+    assert '"hdld" OR "hop dong lao dong"' in tools._fts_query("chấm dứt hợp đồng lao động", mode="or")
+    out = tools.tra_cuu_tuan_thu(conn, "NSDLĐ trả trợ cấp thôi việc cho NLĐ")
+    assert out.splitlines()[2].startswith("### 999/2099/NĐ-CP")
+    assert "Điều 3" in out.split("###")[1]
+    assert "999/2099/NĐ-CP" in tools.tim_van_ban(conn, "HĐLĐ mẫu")

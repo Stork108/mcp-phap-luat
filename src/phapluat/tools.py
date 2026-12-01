@@ -120,18 +120,74 @@ def _resolve(conn, van_ban: str, co_quan: str | None) -> tuple[sqlite3.Row | Non
     return rows[0], None
 
 
+# Từ viết tắt thông dụng trong văn bản và trong cách hỏi (đã bỏ dấu). Chỉ gồm các cách viết tắt
+# có một nghĩa rõ ràng; không đoán từ đồng nghĩa về nội dung pháp lý.
+TU_VIET_TAT = {
+    "nld": "nguoi lao dong",
+    "nsdld": "nguoi su dung lao dong",
+    "hdld": "hop dong lao dong",
+    "tuld": "thoa uoc lao dong",
+    "bhxh": "bao hiem xa hoi",
+    "bhyt": "bao hiem y te",
+    "bhtn": "bao hiem that nghiep",
+    "tndn": "thu nhap doanh nghiep",
+    "tncn": "thu nhap ca nhan",
+    "gtgt": "gia tri gia tang",
+    "ttdb": "tieu thu dac biet",
+    "tnhh": "trach nhiem huu han",
+    "ctcp": "cong ty co phan",
+    "hdqt": "hoi dong quan tri",
+    "dhdcd": "dai hoi dong co dong",
+    "dkdn": "dang ky doanh nghiep",
+    "dkkd": "dang ky kinh doanh",
+    "qsdd": "quyen su dung dat",
+    "ubnd": "uy ban nhan dan",
+    "hdnd": "hoi dong nhan dan",
+    "tand": "toa an nhan dan",
+    "vksnd": "vien kiem sat nhan dan",
+    "vphc": "vi pham hanh chinh",
+    "blld": "bo luat lao dong",
+    "blds": "bo luat dan su",
+    "blhs": "bo luat hinh su",
+    "blttds": "bo luat to tung dan su",
+    "bltths": "bo luat to tung hinh su",
+    "xnk": "xuat nhap khau",
+    "sxkd": "san xuat kinh doanh",
+}
+_TU_DAY_DU = {v: k for k, v in TU_VIET_TAT.items()}
+
+
+def _nhom(t: str) -> str:
+    """Một từ khóa; nếu là từ viết tắt thì thêm cụm đầy đủ: ("bhxh" OR "bao hiem xa hoi")."""
+    if t in TU_VIET_TAT:
+        return f'("{t}" OR "{TU_VIET_TAT[t]}")'
+    return f'"{t}"'
+
+
 def _fts_query(text: str, mode: str = "and") -> str | None:
-    toks = [t for t in re.split(r"[^0-9a-z]+", bo_dau(text)) if t]
+    """Câu truy vấn FTS5 trên chữ đã bỏ dấu.
+
+    and: mọi từ đều phải có (tìm văn bản). or: tình huống tự do, xếp hạng theo số từ và cụm từ khớp;
+    thêm cụm hai từ liền nhau để ưu tiên đoạn khớp nguyên cụm. Cả hai chế độ mở rộng từ viết tắt.
+    """
+    norm = bo_dau(text)
+    toks = [t for t in re.split(r"[^0-9a-z]+", norm) if t]
     if mode == "or":
         toks = [t for t in toks if t not in STOPWORDS and len(t) > 1]
     if not toks:
         return None
-    joiner = " OR " if mode == "or" else " "
-    return joiner.join(f'"{t}"' for t in toks)
+    if mode != "or":
+        return " AND ".join(_nhom(t) for t in toks)
+    terms = [_nhom(t) for t in dict.fromkeys(toks)]
+    terms += [f'"{a} {b}"' for a, b in dict.fromkeys(zip(toks, toks[1:]))]
+    cum = " ".join(toks)
+    terms += [f'"{vt}" OR "{day_du}"' for day_du, vt in _TU_DAY_DU.items() if day_du in cum]
+    return " OR ".join(terms)
 
 
 def _trich_dong(noi_dung: str, query: str, max_len: int = 300) -> str:
     toks = [t for t in re.split(r"[^0-9a-z]+", bo_dau(query)) if t and t not in STOPWORDS]
+    toks += [TU_VIET_TAT[t] for t in toks if t in TU_VIET_TAT]
     best, score = "", -1
     for line in noi_dung.split("\n"):
         n = bo_dau(line)

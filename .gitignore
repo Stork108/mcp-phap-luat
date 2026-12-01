@@ -10,3 +10,4 @@ data/
 *.db-journal
 *.db-wal
 *.db-shm
+dong-goi/
