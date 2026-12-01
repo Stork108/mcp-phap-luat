@@ -96,13 +96,19 @@ def tra_cuu_tuan_thu(
 @mcp.tool()
 def trich_dieu_khoan(
     van_ban: str,
-    dieu: str,
+    dieu: str | None = None,
     khoan: str | None = None,
     diem: str | None = None,
     co_quan: str | None = None,
+    muc: str | None = None,
 ) -> str:
-    """Trích nguyên văn một Điều, Khoản hoặc Điểm, kèm cảnh báo nếu phần đó đã bị sửa đổi, thay thế, bãi bỏ."""
-    return tools.trich_dieu_khoan(_db(), van_ban, dieu, khoan, diem, co_quan)
+    """Trích nguyên văn một Điều, Khoản hoặc Điểm, kèm cảnh báo nếu phần đó đã bị sửa đổi, thay thế, bãi bỏ.
+
+    Văn bản không chia Điều (hướng dẫn, công văn...), biểu mẫu và phụ lục: bỏ trống dieu, dùng muc, ví dụ
+    'II', '1.1', 'II > 1.1' (nêu đề mục cha khi số trùng), 'Mẫu số 01-DS', 'Phụ lục I'. Xem tên đề mục
+    bằng xem_muc_luc.
+    """
+    return tools.trich_dieu_khoan(_db(), van_ban, dieu, khoan, diem, co_quan, muc)
 
 
 @mcp.tool()

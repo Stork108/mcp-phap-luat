@@ -122,9 +122,20 @@ Mở lại Claude Code, gõ `/mcp` để thấy `phap-luat` đã kết nối.
 | `xem_muc_luc` | Thông tin văn bản và mục lục |
 | `lay_toan_van` | Toàn văn, chia trang |
 | `tra_cuu_tuan_thu` | Các Điều liên quan nhất tới một tình huống, chỉ trong văn bản đang có hiệu lực; ưu tiên đoạn khớp nguyên cụm từ, hiểu các từ viết tắt thông dụng (NLĐ, NSDLĐ, HĐLĐ, BHXH, TNDN...) |
-| `trich_dieu_khoan` | Nguyên văn Điều/Khoản/Điểm, kèm cảnh báo nếu đã bị sửa đổi, thay thế, bãi bỏ |
+| `trich_dieu_khoan` | Nguyên văn Điều/Khoản/Điểm, kèm cảnh báo nếu đã bị sửa đổi, thay thế, bãi bỏ; văn bản không chia Điều, biểu mẫu, phụ lục thì trích theo `muc` (ví dụ `II > 1.1`, `Mẫu số 01-DS`, `Phụ lục I`) |
 | `kiem_tra_hieu_luc` | Tình trạng hiệu lực của một hoặc nhiều văn bản |
 | `van_ban_lien_quan` | Văn bản căn cứ, hướng dẫn, sửa đổi, thay thế, hợp nhất |
+
+## Tách lại cấu trúc sau khi cập nhật mã
+
+Khi bộ tách cấu trúc được cải tiến (ví dụ tách biểu mẫu "Mẫu số..." khỏi Phần kết, tách văn bản không chia Điều theo đề mục I, II, 1.1), không cần tải lại văn bản:
+
+```powershell
+.venv\Scripts\phapluat tach-lai             # liệt kê văn bản cần tách lại
+.venv\Scripts\phapluat tach-lai --xac-nhan  # tách lại từ nguyên văn đã lưu
+```
+
+Thông tin văn bản và quan hệ được giữ nguyên. Có thể nêu số ký hiệu cụ thể: `phapluat tach-lai 13/HD-VKSTC --xac-nhan`.
 
 ## Cập nhật hiệu lực định kỳ
 

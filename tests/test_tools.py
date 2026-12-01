@@ -225,3 +225,63 @@ def test_tu_viet_tat_trong_tim_kiem(conn):
     assert out.splitlines()[2].startswith("### 999/2099/NĐ-CP")
     assert "Điều 3" in out.split("###")[1]
     assert "999/2099/NĐ-CP" in tools.tim_van_ban(conn, "HĐLĐ mẫu")
+
+
+def test_van_ban_khong_chia_dieu_tach_theo_de_muc(tmp_path):
+    c = connect(tmp_path / "hd.db")
+    nhap_tep(c, str(Path(__file__).parent / "fixtures" / "mau_huong_dan.txt"),
+             {"tinh_trang_nguon": "Còn hiệu lực", "nguon": "kiem-thu"})
+    ml = tools.xem_muc_luc(c, "99/HD-VKSTC")
+    assert "Mục I: NHỮNG VẤN ĐỀ CHUNG" in ml and "Mục II: NỘI DUNG CỤ THỂ" in ml and "Mục 2.1" in ml
+    out = tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II > 1")
+    assert "Trong 3 ngày làm việc" in out and "Bảo đảm" not in out
+    out = tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="2.2")
+    assert "Thời hạn nghiên cứu là 10 ngày" in out and "b) Đối với vụ việc phức tạp" in out
+    assert "Có 2 đề mục" in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="2.1")
+    out = tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II > 2.1")
+    assert "Kiểm tra căn cứ pháp lý" in out and "Nơi nhận" not in out
+    # mục II giữ nguyên văn cả các mục con; dòng "Năm 2099" không bị nhận là đề mục
+    assert "Năm 2099 có 10 vụ việc mẫu." in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II")
+    out = tools.tra_cuu_tuan_thu(c, "thời hạn nghiên cứu hồ sơ")
+    assert "99/HD-VKSTC" in out and "– Mục I" in out
+    # chỉ mục tìm kiếm chỉ có đề mục cấp cao nhất, không trùng lặp
+    assert "Mục 2.2" not in "".join(l for l in out.splitlines() if l.startswith("###"))
+
+
+def test_bieu_mau_sau_phan_ky_la_mau_khong_phai_phan_ket(tmp_path):
+    c = connect(tmp_path / "nq.db")
+    nhap_tep(c, str(Path(__file__).parent / "fixtures" / "mau_nghi_quyet_bieu_mau.txt"),
+             {"tinh_trang_nguon": "Còn hiệu lực", "nguon": "kiem-thu"})
+    loai = [r[0] for r in c.execute("SELECT loai FROM units WHERE parent_id IS NULL ORDER BY thu_tu")]
+    assert loai.count("mau") == 2 and loai.count("ket") == 1
+    assert c.execute("SELECT count(*) FROM units WHERE loai='dieu'").fetchone()[0] == 2
+    ket = c.execute("SELECT noi_dung FROM units WHERE loai='ket'").fetchone()[0]
+    assert "Mẫu số" not in ket
+    ml = tools.xem_muc_luc(c, "99/2099/NQ-HĐTP")
+    assert "Mẫu số 01-DS" in ml and "Mẫu số 02-DS" in ml
+    out = tools.trich_dieu_khoan(c, "99/2099/NQ-HĐTP", muc="Mẫu số 02-DS")
+    assert "THÔNG BÁO THỤ LÝ MẪU" in out and "ĐƠN KHỞI KIỆN" not in out
+    assert "999" not in tools.trich_dieu_khoan(c, "99/2099/NQ-HĐTP", "1")
+    assert "Ban hành kèm theo Nghị quyết này" in tools.trich_dieu_khoan(c, "99/2099/NQ-HĐTP", "1")
+    assert "Mẫu số 01-DS" in tools.tra_cuu_tuan_thu(c, "đơn khởi kiện")
+
+
+def test_tach_lai_tu_nguyen_van_da_luu(tmp_path):
+    from phapluat.parser import parse_text
+    from phapluat.store import can_tach_lai, tach_lai
+
+    c = connect(tmp_path / "tl.db")
+    for ten in ("mau_huong_dan.txt", "mau_nghi_quyet_bieu_mau.txt"):
+        text = (Path(__file__).parent / "fixtures" / ten).read_text(encoding="utf-8")
+        p = parse_text(text)
+        # giả lập kho cũ: bỏ đơn vị đề mục, mẫu (gộp vào khối như bộ tách cũ)
+        from phapluat.parser import Unit
+        cu = Unit("mo_dau", None, None, lines=text.split("\n"))
+        p.units = [cu]
+        upsert_document(c, {"so_ky_hieu": p.header["so_ky_hieu"], "co_quan_ban_hanh": "X", "trich_yeu": "t"}, p)
+    assert len(can_tach_lai(c)) == 2
+    for d in can_tach_lai(c):
+        tach_lai(c, d["id"])
+    assert can_tach_lai(c) == []
+    assert "Kiểm tra căn cứ pháp lý" in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II > 2.1")
+    assert "THÔNG BÁO THỤ LÝ" in tools.trich_dieu_khoan(c, "99/2099/NQ-HĐTP", muc="Mẫu số 02-DS")

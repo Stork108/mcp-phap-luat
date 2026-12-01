@@ -389,18 +389,24 @@ def xem_muc_luc(conn, van_ban: str, co_quan: str | None = None) -> str:
         return err
     rows = conn.execute(
         "SELECT loai, so, tieu_de, duong_dan FROM units WHERE doc_id = ? "
-        "AND loai IN ('phan','chuong','muc','tieu_muc','dieu','phu_luc') ORDER BY thu_tu",
+        "AND loai IN ('phan','chuong','muc','tieu_muc','dieu','phu_luc','mau','de_muc') ORDER BY thu_tu",
         (doc["id"],),
     ).fetchall()
     indent = {"phan": 0, "chuong": 0, "muc": 1, "tieu_muc": 2, "dieu": 2, "phu_luc": 0}
-    ten = {"phan": "Phần", "chuong": "Chương", "muc": "Mục", "tieu_muc": "Tiểu mục", "dieu": "Điều", "phu_luc": "Phụ lục"}
+    ten = {"phan": "Phần", "chuong": "Chương", "muc": "Mục", "tieu_muc": "Tiểu mục", "dieu": "Điều", "phu_luc": "Phụ lục",
+           "mau": "Mẫu số", "de_muc": "Mục"}
     lines = []
     for r in rows:
         label = f"{ten[r['loai']]} {r['so'] or ''}".strip()
         sep = ". " if r["loai"] == "dieu" else (": " if r["tieu_de"] else "")
-        lines.append("  " * indent[r["loai"]] + label + sep + (r["tieu_de"] or ""))
+        thut = indent.get(r["loai"], r["duong_dan"].count(" > "))
+        lines.append("  " * thut + label + sep + (r["tieu_de"] or ""))
     n_dieu = sum(1 for r in rows if r["loai"] == "dieu")
-    return _the_van_ban(doc) + f"\n\nMục lục ({n_dieu} điều):\n" + "\n".join(lines)
+    if n_dieu == 0 and any(r["loai"] == "de_muc" for r in rows):
+        dau = "Mục lục (văn bản không chia Điều; trích theo đề mục bằng trich_dieu_khoan với tham số muc):\n"
+    else:
+        dau = f"Mục lục ({n_dieu} điều):\n"
+    return _the_van_ban(doc) + "\n\n" + dau + "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -513,17 +519,79 @@ def _anh_huong(conn, doc_id: int, dieu: str, khoan: str | None) -> list[str]:
     return out
 
 
+_RE_MUC_MAU = re.compile(r"^(mau so|mau)\s*", re.IGNORECASE)
+_RE_MUC_PL = re.compile(r"^phu luc\s*", re.IGNORECASE)
+
+
+def _trich_muc(conn, doc, muc: str) -> str:
+    """Trích đề mục (văn bản không chia Điều), mẫu số hoặc phụ lục.
+
+    muc: 'II', '1.1', 'II > 1.1' (đề mục cha trước, ngăn bằng '>'), 'Mẫu số 01-DS', 'Phụ lục I'.
+    """
+    q = muc.strip()
+    qn = bo_dau(q)
+    if _RE_MUC_MAU.match(qn):
+        loai, phan = ["mau"], [_RE_MUC_MAU.sub("", qn).strip()]
+    elif _RE_MUC_PL.match(qn):
+        loai, phan = ["phu_luc"], [_RE_MUC_PL.sub("", qn).strip()]
+    else:
+        loai = ["de_muc"]
+        phan = [p.strip().rstrip(".").removeprefix("muc").strip() for p in qn.split(">") if p.strip()]
+    if not phan or not phan[-1]:
+        return _the_van_ban(doc) + f"\n\nKhông hiểu đề mục '{muc}'."
+    rows = conn.execute(
+        f"SELECT * FROM units WHERE doc_id = ? AND loai IN ({','.join('?' * len(loai))}) ORDER BY thu_tu",
+        (doc["id"], *loai),
+    ).fetchall()
+    cands = [r for r in rows if bo_dau(r["so"] or "").upper() == phan[-1].upper()]
+    if len(phan) > 1:
+        by_id = {r["id"]: r for r in conn.execute("SELECT id, parent_id, so FROM units WHERE doc_id = ?", (doc["id"],))}
+
+        def to_tien(r):
+            out, pid = [], r["parent_id"]
+            while pid is not None and pid in by_id:
+                out.append(bo_dau(by_id[pid]["so"] or "").upper())
+                pid = by_id[pid]["parent_id"]
+            return list(reversed(out))
+
+        def khop(r):
+            tt, i = to_tien(r), 0
+            for p in phan[:-1]:
+                while i < len(tt) and tt[i] != p.upper():
+                    i += 1
+                if i == len(tt):
+                    return False
+                i += 1
+            return True
+
+        cands = [r for r in cands if khop(r)]
+    if not cands:
+        return _the_van_ban(doc) + f"\n\nVăn bản này không có đề mục '{muc}'."
+    if len(cands) > 1:
+        ds = "\n".join(f"- {r['duong_dan']}" for r in cands[:20])
+        return _the_van_ban(doc) + (
+            f"\n\nCó {len(cands)} đề mục '{muc}'. Hãy nêu cả đề mục cha, ví dụ 'II > 1.1':\n{ds}"
+        )
+    u = cands[0]
+    return _the_van_ban(doc) + f"\n\nNguyên văn {u['duong_dan']}:\n\n{u['noi_dung']}"
+
+
 def trich_dieu_khoan(
     conn,
     van_ban: str,
-    dieu: str,
+    dieu: str | None = None,
     khoan: str | None = None,
     diem: str | None = None,
     co_quan: str | None = None,
+    muc: str | None = None,
 ) -> str:
     doc, err = _resolve(conn, van_ban, co_quan)
     if err:
         return err
+    if muc:
+        return _trich_muc(conn, doc, muc)
+    if not dieu:
+        return _the_van_ban(doc) + "\n\nCần nêu Điều (dieu) hoặc đề mục, mẫu, phụ lục (muc)."
     dieu = str(dieu).strip().lower().removeprefix("điều").strip()
     u = conn.execute(
         "SELECT * FROM units WHERE doc_id = ? AND loai = 'dieu' AND so = ? ORDER BY thu_tu",

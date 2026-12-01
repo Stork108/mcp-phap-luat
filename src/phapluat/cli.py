@@ -178,6 +178,29 @@ def _cap_nhat_hieu_luc(conn, a) -> int:
     return 0 if not kq.loi else 1
 
 
+def _tach_lai(conn, a) -> int:
+    from .store import can_tach_lai, find_documents, tach_lai
+
+    if a.so:
+        ds = []
+        for so in a.so:
+            rows = find_documents(conn, so)
+            if len(rows) != 1:
+                print(f"{so}: tìm thấy {len(rows)} văn bản, cần đúng 1; bỏ qua.")
+                continue
+            ds.append(rows[0])
+    else:
+        ds = can_tach_lai(conn)
+    for d in ds:
+        if a.xac_nhan:
+            truoc, sau = tach_lai(conn, d["id"])
+            print(f"ĐÃ TÁCH LẠI {d['so_ky_hieu']} ({d['co_quan_ban_hanh']}): {truoc} -> {sau}")
+        else:
+            print(f"SẼ TÁCH LẠI {d['so_ky_hieu']} ({d['co_quan_ban_hanh']})")
+    print(f"{len(ds)} văn bản." + ("" if a.xac_nhan else " Chưa ghi gì. Thêm --xac-nhan để tách lại."))
+    return 0
+
+
 def _dong_goi(a) -> int:
     from .db import dong_goi
 
@@ -249,6 +272,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--ds-bo-qua", help="tệp TSV ghi thêm các văn bản bị bỏ qua vì hết hiệu lực (để tìm bản liền trước)")
     p = sub.add_parser(
+        "tach-lai",
+        help="tách lại cấu trúc từ nguyên văn đã lưu (sau khi cập nhật bộ tách); không cần tải lại",
+    )
+    p.add_argument("so", nargs="*", help="số ký hiệu (bỏ trống: văn bản không có Điều hoặc có biểu mẫu trong Phần kết)")
+    p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ liệt kê)")
+    p = sub.add_parser(
         "cap-nhat-hieu-luc",
         help="đọc lại trang vbpl.vn của văn bản trong kho để cập nhật tình trạng hiệu lực (chạy định kỳ trên máy)",
     )
@@ -293,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
         return _thu_thap_vbpl(conn, a)
     if a.cmd == "xoa":
         return _xoa(conn, a)
+    if a.cmd == "tach-lai":
+        return _tach_lai(conn, a)
     if a.cmd == "cap-nhat-hieu-luc":
         return _cap_nhat_hieu_luc(conn, a)
     if a.cmd == "nhap":
