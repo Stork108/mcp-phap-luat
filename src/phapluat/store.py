@@ -34,6 +34,8 @@ DOC_FIELDS = [
 
 # Chỉ đánh chỉ mục tìm kiếm các đơn vị này để kết quả không trùng lặp.
 FTS_LOAI = {"dieu", "mo_dau", "phu_luc"}
+# Mẫu và đề mục (văn bản không chia Điều) chỉ đánh chỉ mục ở cấp cao nhất, vì đơn vị cha đã chứa đơn vị con.
+FTS_LOAI_GOC = {"mau", "de_muc"}
 
 
 def ten_day_du_norm(meta) -> str:
@@ -110,7 +112,7 @@ def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument
             (doc_id, parent_id, u.loai, u.so, u.tieu_de, u.noi_dung, thu_tu, u.duong_dan()),
         )
         ids[id(u)] = cur.lastrowid
-        if u.loai in FTS_LOAI and u.noi_dung.strip():
+        if (u.loai in FTS_LOAI or (u.loai in FTS_LOAI_GOC and u.parent is None)) and u.noi_dung.strip():
             conn.execute(
                 "INSERT INTO units_fts (noi_dung_norm, unit_id, doc_id) VALUES (?, ?, ?)",
                 (bo_dau(u.noi_dung), cur.lastrowid, doc_id),
@@ -209,3 +211,63 @@ def find_documents(conn: sqlite3.Connection, query: str, co_quan: str | None = N
     full = bo_dau(q)
     exact = [r for r in rows if (r["trich_yeu_norm"] or "") == full]
     return exact or rows
+
+
+def toan_van_da_luu(conn: sqlite3.Connection, doc_id: int) -> str:
+    """Ghép lại toàn văn từ các đơn vị cấp cao nhất (mỗi dòng gốc thuộc đúng một đơn vị cấp cao nhất)."""
+    rows = conn.execute(
+        "SELECT noi_dung FROM units WHERE doc_id = ? AND parent_id IS NULL ORDER BY thu_tu", (doc_id,)
+    ).fetchall()
+    return "\n".join(r[0] for r in rows)
+
+
+def can_tach_lai(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Văn bản tách theo cách cũ có thể chưa đúng: không có Điều, Phần kết chứa biểu mẫu, hoặc trùng số Điều
+    (thường do chú thích cuối văn bản hợp nhất trích Điều của luật khác)."""
+    return conn.execute(
+        "SELECT d.* FROM documents d WHERE NOT EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
+        "u.loai IN ('dieu', 'de_muc', 'mau')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
+        "u.loai = 'ket' AND (u.noi_dung LIKE '%' || char(10) || 'Mẫu số%' OR u.noi_dung LIKE '%' || char(10) "
+        "|| 'MẪU SỐ%')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND u.loai = 'dieu' AND "
+        "u.duong_dan NOT LIKE '%Điều % > %Điều %' GROUP BY u.so HAVING count(*) > 1) ORDER BY d.so_ky_hieu"
+    ).fetchall()
+
+
+class GiamDieu(Exception):
+    """Tách lại làm giảm số Điều hoặc nội dung tìm kiếm được: không ghi, cần người dùng xem và cho phép riêng."""
+
+
+def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False) -> tuple[str, str]:
+    """Tách lại cấu trúc từ nguyên văn đã lưu, giữ nguyên thông tin văn bản và quan hệ. Trả về (trước, sau).
+
+    Nếu số Điều giảm thì không ghi gì và báo GiamDieu, trừ khi cho_phep_giam.
+    """
+    from .parser import parse_text
+
+    doc = dict(conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone())
+
+    def dem() -> str:
+        rows = conn.execute("SELECT loai, count(*) FROM units WHERE doc_id = ? GROUP BY loai", (doc_id,))
+        return ", ".join(f"{loai} {n}" for loai, n in sorted(tuple(r) for r in rows))
+
+    truoc = dem()
+    parsed = parse_text(toan_van_da_luu(conn, doc_id))
+    dieu_cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (doc_id,)).fetchone()[0]
+    dieu_moi = sum(1 for u in parsed.walk() if u.loai == "dieu")
+    if dieu_moi < dieu_cu and not cho_phep_giam:
+        raise GiamDieu(f"số Điều giảm từ {dieu_cu} còn {dieu_moi}")
+    tim_cu = conn.execute(
+        "SELECT coalesce(sum(length(noi_dung_norm)), 0) FROM units_fts WHERE doc_id = ?", (doc_id,)
+    ).fetchone()[0]
+    tim_moi = sum(
+        len(bo_dau(u.noi_dung))
+        for u in parsed.walk()
+        if (u.loai in FTS_LOAI or (u.loai in FTS_LOAI_GOC and u.parent is None)) and u.noi_dung.strip()
+    )
+    if tim_moi < tim_cu - 500 and not cho_phep_giam:
+        raise GiamDieu(f"phần nội dung tìm kiếm được giảm từ {tim_cu} còn {tim_moi} ký tự")
+    meta = {f: doc[f] for f in DOC_FIELDS}
+    upsert_document(conn, meta, parsed)
+    log(conn, doc_id, "tach_lai", f"{truoc} -> {dem()}")
+    conn.commit()
+    return truoc, dem()

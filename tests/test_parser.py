@@ -50,3 +50,66 @@ def test_verbatim_roundtrip():
     rebuilt = "\n".join(u.noi_dung for u in p.units)
     norm = lambda s: [l for l in s.split("\n") if l.strip()]  # noqa: E731
     assert norm(rebuilt) == norm(original)
+
+
+def test_chu_thich_cuoi_van_ban_hop_nhat_khong_tach_thanh_dieu():
+    from phapluat.parser import parse_text
+
+    text = """VĂN PHÒNG QUỐC HỘI
+Số: 99/VBHN-VPQH
+
+BỘ LUẬT
+MẪU
+
+Điều 1. Phạm vi
+Bộ luật này quy định mẫu.[1]
+Điều 2. Hiệu lực
+Bộ luật này có hiệu lực mẫu.
+
+XÁC THỰC VĂN BẢN HỢP NHẤT
+CHỦ NHIỆM
+
+[1] Luật số 1/2099/QH99 sửa đổi một số luật có căn cứ ban hành như sau:
+"Điều 218. Hiệu lực thi hành
+1. Luật này có hiệu lực mẫu."
+[2] Điều 80 Luật mẫu khác quy định như sau:
+Điều 80. Điều khoản chuyển tiếp
+Văn bản mẫu tiếp tục áp dụng.
+PHỤ LỤC I
+DANH MỤC MẪU
+"""
+    p = parse_text(text)
+    dieu = [u.so for u in p.walk() if u.loai == "dieu"]
+    assert dieu == ["1", "2"]
+    loai = [u.loai for u in p.units]
+    assert loai == ["mo_dau", "dieu", "dieu", "ket", "chu_thich", "chu_thich", "phu_luc"]
+    assert "Điều 80. Điều khoản chuyển tiếp" in p.units[5].noi_dung
+
+
+def test_quy_che_kem_theo_sau_noi_nhan_van_tach_dieu():
+    from phapluat.parser import parse_text
+
+    text = """ỦY BAN NHÂN DÂN TỈNH MẪU
+Số: 1/2099/QĐ-UBND
+
+QUYẾT ĐỊNH
+Ban hành Quy chế mẫu
+
+Điều 1. Ban hành kèm theo Quyết định này Quy chế mẫu.
+Điều 2. Quyết định này có hiệu lực mẫu.
+
+Nơi nhận:
+- Như Điều 2;
+CHỦ TỊCH
+
+QUY CHẾ
+Mẫu
+Chương I
+QUY ĐỊNH CHUNG
+Điều 1. Phạm vi
+Quy chế này quy định mẫu.
+Điều 2. Đối tượng
+Áp dụng mẫu.
+"""
+    dieu = [u for u in parse_text(text).walk() if u.loai == "dieu"]
+    assert len(dieu) == 4

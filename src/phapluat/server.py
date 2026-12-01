@@ -7,6 +7,7 @@ Chạy trên cloud qua HTTPS có khóa:     phapluat serve --http --port 8000
 
 from __future__ import annotations
 
+import hmac
 import os
 import sqlite3
 
@@ -95,13 +96,19 @@ def tra_cuu_tuan_thu(
 @mcp.tool()
 def trich_dieu_khoan(
     van_ban: str,
-    dieu: str,
+    dieu: str | None = None,
     khoan: str | None = None,
     diem: str | None = None,
     co_quan: str | None = None,
+    muc: str | None = None,
 ) -> str:
-    """Trích nguyên văn một Điều, Khoản hoặc Điểm, kèm cảnh báo nếu phần đó đã bị sửa đổi, thay thế, bãi bỏ."""
-    return tools.trich_dieu_khoan(_db(), van_ban, dieu, khoan, diem, co_quan)
+    """Trích nguyên văn một Điều, Khoản hoặc Điểm, kèm cảnh báo nếu phần đó đã bị sửa đổi, thay thế, bãi bỏ.
+
+    Văn bản không chia Điều (hướng dẫn, công văn...), biểu mẫu và phụ lục: bỏ trống dieu, dùng muc, ví dụ
+    'II', '1.1', 'II > 1.1' (nêu đề mục cha khi số trùng), 'Mẫu số 01-DS', 'Phụ lục I'. Xem tên đề mục
+    bằng xem_muc_luc.
+    """
+    return tools.trich_dieu_khoan(_db(), van_ban, dieu, khoan, diem, co_quan, muc)
 
 
 @mcp.tool()
@@ -120,21 +127,85 @@ def run_stdio() -> None:
     mcp.run("stdio")
 
 
+def tao_ung_dung_http():
+    """Tạo ứng dụng ASGI cho chế độ HTTP (cloud).
+
+    Biến môi trường:
+      PHAPLUAT_TOKEN      bắt buộc, ít nhất 24 ký tự: token cố định cho Claude Code
+                          (header 'Authorization: Bearer <token>').
+      PHAPLUAT_MAT_KHAU   tùy chọn, ít nhất 12 ký tự: bật OAuth cho connector claude.ai (web, điện thoại);
+                          đây là mật khẩu nhập ở trang đăng nhập.
+      PHAPLUAT_URL        bắt buộc khi bật OAuth: địa chỉ công khai, ví dụ https://phap-luat-xxxx.a.run.app
+    """
+    from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.responses import PlainTextResponse
+
+    token = os.environ.get("PHAPLUAT_TOKEN", "")
+    if len(token) < 24:
+        raise SystemExit("Cần đặt PHAPLUAT_TOKEN (ít nhất 24 ký tự) trước khi chạy qua HTTP.")
+    mat_khau = os.environ.get("PHAPLUAT_MAT_KHAU", "")
+    url_goc = os.environ.get("PHAPLUAT_URL", "").rstrip("/")
+    if mat_khau and len(mat_khau) < 12:
+        raise SystemExit("PHAPLUAT_MAT_KHAU cần ít nhất 12 ký tự.")
+    if mat_khau and not url_goc.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        raise SystemExit("Bật OAuth (PHAPLUAT_MAT_KHAU) cần PHAPLUAT_URL là địa chỉ https công khai của máy chủ.")
+
+    s = mcp.settings
+    # Lỗi 421 "Invalid Host header": mcp 1.x tự bật chống DNS rebinding và chỉ nhận Host là localhost.
+    # Máy chủ cloud được gọi qua tên miền công khai và mọi yêu cầu đều phải có token, nên tắt kiểm tra Host.
+    s.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    # Không giữ phiên trong bộ nhớ: Cloud Run có thể chạy nhiều bản hoặc khởi động lại bất cứ lúc nào.
+    s.stateless_http = True
+    mcp._session_manager = None  # tạo lại theo cấu hình mới
+
+    if not mat_khau:
+        from starlette.middleware.base import BaseHTTPMiddleware
+        from starlette.responses import JSONResponse
+
+        s.auth = None
+        mcp._auth_server_provider = None
+        mcp._token_verifier = None
+
+        class BearerAuth(BaseHTTPMiddleware):
+            async def dispatch(self, request, call_next):
+                if request.url.path == "/suc-khoe":
+                    return PlainTextResponse("ok")
+                gui = request.headers.get("authorization", "")
+                if not hmac.compare_digest(gui.encode(), f"Bearer {token}".encode()):
+                    return JSONResponse({"error": "unauthorized"}, status_code=401)
+                return await call_next(request)
+
+        app = mcp.streamable_http_app()
+        app.add_middleware(BearerAuth)
+        return app
+
+    from mcp.server.auth.provider import ProviderTokenVerifier
+    from starlette.routing import Route
+
+    from .oauth import NhaCapQuyen
+
+    ncq = NhaCapQuyen(url_goc, mat_khau, token)
+    s.auth = AuthSettings(
+        issuer_url=url_goc,
+        resource_server_url=f"{url_goc}{s.streamable_http_path}",
+        client_registration_options=ClientRegistrationOptions(enabled=True),
+        validate_token_resource=False,  # token do chính máy chủ này ký, không dùng được nơi khác
+    )
+    mcp._auth_server_provider = ncq
+    mcp._token_verifier = ProviderTokenVerifier(ncq)
+    app = mcp.streamable_http_app()
+    app.router.routes.append(Route("/dang-nhap", ncq.trang_dang_nhap, methods=["GET", "POST"]))
+
+    async def suc_khoe(_request):
+        return PlainTextResponse("ok")
+
+    app.router.routes.append(Route("/suc-khoe", suc_khoe, methods=["GET"]))
+    return app
+
+
 def run_http(host: str = "0.0.0.0", port: int = 8000) -> None:
     import uvicorn
-    from starlette.middleware.base import BaseHTTPMiddleware
-    from starlette.responses import JSONResponse
 
-    token = os.environ.get("PHAPLUAT_TOKEN")
-    if not token or len(token) < 24:
-        raise SystemExit("Cần đặt PHAPLUAT_TOKEN (ít nhất 24 ký tự) trước khi chạy qua HTTP.")
-
-    class BearerAuth(BaseHTTPMiddleware):
-        async def dispatch(self, request, call_next):
-            if request.headers.get("authorization") != f"Bearer {token}":
-                return JSONResponse({"error": "unauthorized"}, status_code=401)
-            return await call_next(request)
-
-    app = mcp.streamable_http_app()
-    app.add_middleware(BearerAuth)
-    uvicorn.run(app, host=host, port=port)
+    # proxy_headers: Cloud Run chuyển tiếp HTTPS qua proxy
+    uvicorn.run(tao_ung_dung_http(), host=host, port=port, proxy_headers=True, forwarded_allow_ips="*")

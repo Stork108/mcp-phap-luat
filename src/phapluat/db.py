@@ -104,8 +104,27 @@ def default_db_path() -> Path:
     return Path.cwd() / "data" / "phapluat.db"
 
 
-def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
+def chi_doc() -> bool:
+    """PHAPLUAT_CHI_DOC=1: mở kho ở chế độ chỉ đọc (máy chủ cloud dùng bản kho đóng gói)."""
+    return os.environ.get("PHAPLUAT_CHI_DOC", "").strip().lower() in ("1", "true", "co", "có")
+
+
+def connect(
+    path: str | os.PathLike | None = None, read_only: bool | None = None, immutable: bool = True
+) -> sqlite3.Connection:
     db_path = Path(path) if path else default_db_path()
+    if read_only is None:
+        read_only = chi_doc()
+    if read_only:
+        if not db_path.exists():
+            raise FileNotFoundError(f"Không thấy kho dữ liệu {db_path}")
+        # immutable=1: tệp không bao giờ đổi khi máy chủ chạy, SQLite không cần khóa hay tệp phụ.
+        # Kho đang dùng trên máy (có thể đang được ghi) thì mở mode=ro thường (immutable=False).
+        tham_so = "mode=ro&immutable=1" if immutable else "mode=ro"
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?{tham_so}", uri=True,
+                               check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -122,3 +141,32 @@ def init_schema(conn: sqlite3.Connection) -> None:
         (str(SCHEMA_VERSION),),
     )
     conn.commit()
+
+
+def dong_goi(nguon: str | os.PathLike, dich: str | os.PathLike) -> dict:
+    """Sao kho sang tệp mới, gọn (VACUUM), không dùng WAL, tối ưu chỉ mục tìm kiếm; kho nguồn không bị sửa."""
+    dich = Path(dich)
+    dich.parent.mkdir(parents=True, exist_ok=True)
+    if dich.exists():
+        dich.unlink()
+    src = sqlite3.connect(Path(nguon).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        src.execute("VACUUM INTO ?", (str(dich),))
+    finally:
+        src.close()
+    out = sqlite3.connect(dich)
+    try:
+        out.execute("PRAGMA journal_mode = DELETE")
+        out.execute("INSERT INTO units_fts (units_fts) VALUES ('optimize')")
+        out.commit()
+        out.execute("VACUUM")
+        tk = {
+            "van_ban": out.execute("SELECT count(*) FROM documents").fetchone()[0],
+            "dieu": out.execute("SELECT count(*) FROM units WHERE loai = 'dieu'").fetchone()[0],
+            "quan_he": out.execute("SELECT count(*) FROM relations").fetchone()[0],
+            "toan_ven": out.execute("PRAGMA integrity_check").fetchone()[0],
+        }
+    finally:
+        out.close()
+    tk["kich_thuoc"] = dich.stat().st_size
+    return tk

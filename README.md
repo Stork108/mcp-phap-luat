@@ -121,19 +121,91 @@ Mở lại Claude Code, gõ `/mcp` để thấy `phap-luat` đã kết nối.
 | `tim_van_ban` | Tìm theo từ khóa hoặc số ký hiệu; lọc theo loại, cơ quan, tỉnh, lĩnh vực, ngày |
 | `xem_muc_luc` | Thông tin văn bản và mục lục |
 | `lay_toan_van` | Toàn văn, chia trang |
-| `tra_cuu_tuan_thu` | Các Điều liên quan nhất tới một tình huống, chỉ trong văn bản đang có hiệu lực |
-| `trich_dieu_khoan` | Nguyên văn Điều/Khoản/Điểm, kèm cảnh báo nếu đã bị sửa đổi, thay thế, bãi bỏ |
+| `tra_cuu_tuan_thu` | Các Điều liên quan nhất tới một tình huống, chỉ trong văn bản đang có hiệu lực; ưu tiên đoạn khớp nguyên cụm từ, hiểu các từ viết tắt thông dụng (NLĐ, NSDLĐ, HĐLĐ, BHXH, TNDN...) |
+| `trich_dieu_khoan` | Nguyên văn Điều/Khoản/Điểm, kèm cảnh báo nếu đã bị sửa đổi, thay thế, bãi bỏ; văn bản không chia Điều, biểu mẫu, phụ lục thì trích theo `muc` (ví dụ `II > 1.1`, `Mẫu số 01-DS`, `Phụ lục I`) |
 | `kiem_tra_hieu_luc` | Tình trạng hiệu lực của một hoặc nhiều văn bản |
 | `van_ban_lien_quan` | Văn bản căn cứ, hướng dẫn, sửa đổi, thay thế, hợp nhất |
 
-## Chạy trên cloud (giai đoạn sau)
+## Tách lại cấu trúc sau khi cập nhật mã
 
-```bash
-export PHAPLUAT_TOKEN="<chuỗi ngẫu nhiên dài ít nhất 24 ký tự>"
-phapluat serve --http --port 8000
+Khi bộ tách cấu trúc được cải tiến (ví dụ tách biểu mẫu "Mẫu số..." khỏi Phần kết, tách văn bản không chia Điều theo đề mục I, II, 1.1), không cần tải lại văn bản:
+
+```powershell
+.venv\Scripts\phapluat tach-lai             # liệt kê văn bản cần tách lại
+.venv\Scripts\phapluat tach-lai --xac-nhan  # tách lại từ nguyên văn đã lưu
 ```
 
-Máy chủ chỉ trả lời yêu cầu có header `Authorization: Bearer <token>`. Cách đặt sau HTTPS và cách xác thực khi thêm vào Claude dưới dạng connector tùy chỉnh sẽ được hoàn thiện ở giai đoạn đưa lên cloud.
+Thông tin văn bản và quan hệ được giữ nguyên. Có thể nêu số ký hiệu cụ thể: `phapluat tach-lai 13/HD-VKSTC --xac-nhan`.
+
+## Cập nhật hiệu lực định kỳ
+
+Chạy trên máy (vbpl.vn chỉ truy cập được từ máy cá nhân), ví dụ mỗi tuần một lần:
+
+```powershell
+.venv\Scripts\phapluat cap-nhat-hieu-luc --chi-xem   # chỉ xem thay đổi
+.venv\Scripts\phapluat cap-nhat-hieu-luc             # ghi thay đổi vào kho
+```
+
+Lệnh đọc lại trang vbpl.vn đã lưu của từng văn bản (nguồn vbpl.vn), văn bản kiểm tra lâu nhất được kiểm tra trước, tối đa 300 trang mỗi lần (`--toi-da`), cách nhau ít nhất 4 giây. Khi tình trạng hiệu lực, ngày có hiệu lực hoặc ngày hết hiệu lực thay đổi, lệnh ghi vào kho và nhật ký thay đổi. Lệnh **không bao giờ tự xóa**: văn bản vừa chuyển sang hết hiệu lực toàn bộ được liệt kê kèm lệnh `phapluat xoa` để chị tự xem lại rồi xóa. Có thể chỉ kiểm tra vài văn bản: `phapluat cap-nhat-hieu-luc 45/2019/QH14 59/2020/QH14`.
+
+Lệnh này chưa tìm văn bản mới ban hành; văn bản mới vẫn nhập bằng `thu-thap-vbpl`.
+
+## Đưa lên Google Cloud Run
+
+Máy chủ trên cloud dùng một **bản sao chỉ đọc** của kho. Mỗi lần cập nhật kho trên máy thì đóng gói và triển khai lại.
+
+### 1. Đóng gói kho
+
+```powershell
+.venv\Scripts\phapluat dong-goi dong-goi\phapluat.db --ghi-de
+```
+
+Lệnh tạo bản sao gọn (không sửa kho đang dùng), kiểm tra toàn vẹn và in số văn bản, số điều, dung lượng. Thư mục `dong-goi` không được đưa lên GitHub.
+
+### 2. Các biến cấu hình
+
+| Biến | Bắt buộc | Ý nghĩa |
+| --- | --- | --- |
+| `PHAPLUAT_TOKEN` | Có | Chuỗi ngẫu nhiên ít nhất 24 ký tự. Claude Code gửi kèm header `Authorization: Bearer <token>`. |
+| `PHAPLUAT_MAT_KHAU` | Để dùng trên claude.ai web và điện thoại | Mật khẩu ít nhất 12 ký tự, nhập ở trang đăng nhập khi thêm connector. Có biến này thì máy chủ bật OAuth. |
+| `PHAPLUAT_URL` | Khi có `PHAPLUAT_MAT_KHAU` | Địa chỉ https công khai của dịch vụ, ví dụ `https://phap-luat-xxxx.asia-southeast1.run.app` |
+
+Đổi `PHAPLUAT_TOKEN` hoặc `PHAPLUAT_MAT_KHAU` thì mọi phiên đăng nhập cũ mất hiệu lực. Nhập sai mật khẩu 5 lần thì trang đăng nhập khóa 15 phút.
+
+### 3. Triển khai (cần cài Google Cloud CLI và đã bật thanh toán)
+
+```powershell
+gcloud config set project <mã dự án>
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+
+# Lưu bí mật (gõ chuỗi rồi Enter, sau đó Ctrl+Z, Enter)
+gcloud secrets create phapluat-token --data-file=-
+gcloud secrets create phapluat-mat-khau --data-file=-
+
+# Lần đầu: chỉ dùng token, để biết địa chỉ dịch vụ
+gcloud run deploy phap-luat --source . --region asia-southeast1 --allow-unauthenticated `
+  --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 `
+  --set-secrets PHAPLUAT_TOKEN=phapluat-token:latest
+gcloud run services describe phap-luat --region asia-southeast1 --format "value(status.url)"
+
+# Bật OAuth cho claude.ai (thay <địa chỉ> bằng địa chỉ vừa in ra)
+gcloud run services update phap-luat --region asia-southeast1 `
+  --update-env-vars PHAPLUAT_URL=<địa chỉ> `
+  --update-secrets PHAPLUAT_MAT_KHAU=phapluat-mat-khau:latest
+```
+
+Nếu tài khoản dịch vụ mặc định chưa có quyền đọc bí mật, cấp vai trò "Secret Manager Secret Accessor" cho nó (lệnh triển khai sẽ báo lỗi kèm tên tài khoản).
+
+`--allow-unauthenticated` chỉ để Google không chặn trước: máy chủ tự kiểm tra token hoặc OAuth với mọi yêu cầu tới `/mcp`. `--min-instances 0` để không tốn phí khi không dùng (lần gọi đầu sau thời gian nghỉ chậm vài giây). Nên đặt cảnh báo ngân sách tại Billing > Budgets & alerts.
+
+Cập nhật kho: đóng gói lại (bước 1) rồi chạy lại lệnh `gcloud run deploy ...` như lần đầu (bí mật và biến đã đặt được giữ nguyên).
+
+### 4. Kết nối
+
+- **claude.ai (web, điện thoại)**: Settings > Connectors > Add custom connector, nhập `<địa chỉ>/mcp`, để trống mục OAuth Client ID. Claude mở trang đăng nhập của máy chủ, nhập `PHAPLUAT_MAT_KHAU`, bấm "Cho phép truy cập".
+- **Claude Code**: `claude mcp add --transport http phap-luat <địa chỉ>/mcp --header "Authorization: Bearer <PHAPLUAT_TOKEN>"`
+
+Thử trên máy trước khi triển khai: `phapluat serve --http --port 8000` với các biến trên (đặt `PHAPLUAT_CHI_DOC=1` và `PHAPLUAT_DB` trỏ tới bản đóng gói để giống trên cloud).
 
 ## Dành cho phát triển
 

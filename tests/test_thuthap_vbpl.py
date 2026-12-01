@@ -290,3 +290,36 @@ def test_bo_qua_van_ban_het_hieu_luc(tmp_path):
     # Không bật bỏ qua thì vẫn nhập như trước (để giữ bản liền trước khi cần).
     tt.thu_thap_url(conn, url, tt.BoTai(mo_url=web))
     assert conn.execute("SELECT count(*) FROM documents").fetchone()[0] == 1
+
+
+def test_cap_nhat_hieu_luc(tmp_path, monkeypatch):
+    from phapluat.capnhat import cap_nhat_hieu_luc
+
+    monkeypatch.setattr(tt.time, "sleep", lambda s: None)
+    url = "https://vbpl.vn/van-ban/chi-tiet/x--3"
+    noi_dung = "<p>NGHỊ ĐỊNH số 99/2099/NĐ-CP</p>" + "<p>Điều 1. Nội dung mẫu đủ dài để nhập.</p>" * 10
+    con = _trang_tu_doc(_doc_mau(effStatus={"code": "CHL", "name": "Còn hiệu lực"}), noi_dung).encode("utf-8")
+    het = _trang_tu_doc(
+        _doc_mau(effStatus={"code": "HHL", "name": "Hết hiệu lực toàn bộ"}, effTo="2099-06-01T00:00:00"), noi_dung
+    ).encode("utf-8")
+    web = _FakeWeb({"https://vbpl.vn/robots.txt": ROBOTS, url: con})
+    conn = connect(tmp_path / "t.db")
+    tt.thu_thap_url(conn, url, tt.BoTai(mo_url=web))
+
+    # Không đổi gì
+    kq = cap_nhat_hieu_luc(conn, tt.BoTai(mo_url=web), in_ra=lambda s: None, hom_nay=date(2099, 7, 1))
+    assert kq.da_kiem_tra == 1 and not kq.thay_doi
+    assert conn.execute("SELECT ngay_kiem_tra FROM documents").fetchone()[0] == "2099-07-01"
+
+    # Nguồn chuyển sang hết hiệu lực: chỉ xem thì không ghi
+    web.pages[url] = het
+    kq = cap_nhat_hieu_luc(conn, tt.BoTai(mo_url=web), ap_dung=False, in_ra=lambda s: None)
+    assert len(kq.thay_doi) == 1 and len(kq.moi_het_hieu_luc) == 1
+    assert conn.execute("SELECT tinh_trang_nguon FROM documents").fetchone()[0] == "Còn hiệu lực"
+
+    kq = cap_nhat_hieu_luc(conn, tt.BoTai(mo_url=web), in_ra=lambda s: None)
+    r = conn.execute("SELECT tinh_trang_nguon, ngay_het_hieu_luc FROM documents").fetchone()
+    assert tuple(r) == ("Hết hiệu lực toàn bộ", "2099-06-01")
+    assert conn.execute("SELECT count(*) FROM changelog WHERE su_kien = 'cap_nhat_hieu_luc'").fetchone()[0] == 1
+    # Không bao giờ tự xóa
+    assert conn.execute("SELECT count(*) FROM documents").fetchone()[0] == 1

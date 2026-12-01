@@ -1,0 +1,11 @@
+# Tệp được tải lên khi chạy 'gcloud run deploy --source .'
+# (có tệp này thì gcloud không dùng .gitignore, nên kho đóng gói dong-goi/phapluat.db được gửi lên)
+.git
+.gitignore
+.venv/
+data/
+tests/
+**/__pycache__/
+*.egg-info/
+build/
+dist/

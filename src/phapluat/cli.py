@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 from pathlib import Path
 
@@ -157,6 +158,82 @@ def _xoa(conn, a) -> int:
     return 0 if loi == 0 else 1
 
 
+def _cap_nhat_hieu_luc(conn, a) -> int:
+    from .capnhat import cap_nhat_hieu_luc
+    from .thuthap_vbpl import BoTai
+
+    # văn bản kiểm tra lâu nhất được kiểm tra trước; robots.txt chiếm một lần tải
+    kq = cap_nhat_hieu_luc(conn, BoTai(do_tre=a.do_tre, toi_da=a.toi_da), a.so or None,
+                           ap_dung=not a.chi_xem, gioi_han=max(a.toi_da - 1, 1))
+    print(
+        f"Xong: kiểm tra {kq.da_kiem_tra} văn bản, {len(kq.thay_doi)} có thay đổi, {len(kq.loi)} lỗi."
+        + (" Chưa ghi gì vào kho (--chi-xem)." if a.chi_xem else "")
+    )
+    if kq.moi_het_hieu_luc:
+        print("\nVăn bản vừa chuyển sang hết hiệu lực toàn bộ (theo quy tắc kho thì cần xóa; tự xem lại rồi chạy):")
+        for d in kq.moi_het_hieu_luc:
+            print(f'    phapluat xoa "{d["so_ky_hieu"]}" --co-quan "{d["co_quan_ban_hanh"]}" '
+                  '--ly-do "het hieu luc toan bo theo vbpl.vn"')
+        print("Lệnh trên chỉ liệt kê; thêm --xac-nhan để xóa thật.")
+    return 0 if not kq.loi else 1
+
+
+def _tach_lai(conn, a) -> int:
+    from .parser import parse_text
+    from .store import GiamDieu, can_tach_lai, find_documents, tach_lai, toan_van_da_luu
+
+    if a.cho_phep_giam_dieu and not a.so:
+        print("--cho-phep-giam-dieu chỉ dùng kèm số ký hiệu cụ thể.")
+        return 1
+    if a.so:
+        ds = []
+        for so in a.so:
+            rows = find_documents(conn, so)
+            if len(rows) != 1:
+                print(f"{so}: tìm thấy {len(rows)} văn bản, cần đúng 1; bỏ qua.")
+                continue
+            ds.append(rows[0])
+    else:
+        ds = can_tach_lai(conn)
+    ok = giam = 0
+    for d in ds:
+        ten = f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']})"
+        if a.xac_nhan:
+            try:
+                truoc, sau = tach_lai(conn, d["id"], a.cho_phep_giam_dieu)
+                print(f"ĐÃ TÁCH LẠI {ten}: {truoc} -> {sau}")
+                ok += 1
+            except GiamDieu as e:
+                print(f"BỎ QUA {ten}: {e}. Xem lại rồi chạy riêng văn bản này với --cho-phep-giam-dieu nếu đúng.")
+                giam += 1
+        else:
+            cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (d["id"],)).fetchone()[0]
+            moi = sum(1 for u in parse_text(toan_van_da_luu(conn, d["id"])).walk() if u.loai == "dieu")
+            canh = "  (GIẢM ĐIỀU: sẽ bỏ qua nếu không cho phép riêng)" if moi < cu else ""
+            print(f"SẼ TÁCH LẠI {ten}: Điều {cu} -> {moi}{canh}")
+            giam += moi < cu
+    if a.xac_nhan:
+        print(f"Xong: {ok} văn bản tách lại, {giam} bỏ qua vì giảm số Điều hoặc nội dung tìm kiếm được.")
+    else:
+        print(f"{len(ds)} văn bản, {giam} sẽ giảm số Điều. Chưa ghi gì. Thêm --xac-nhan để tách lại.")
+    return 0
+
+
+def _dong_goi(a) -> int:
+    from .db import dong_goi
+
+    dich = Path(a.dich)
+    if dich.exists() and not a.ghi_de:
+        print(f"{dich} đã có. Thêm --ghi-de để ghi đè.")
+        return 1
+    tk = dong_goi(default_db_path(), dich)
+    print(
+        f"Đã đóng gói {tk['van_ban']} văn bản, {tk['dieu']} điều, {tk['quan_he']} quan hệ vào {dich} "
+        f"({tk['kich_thuoc'] / 1_000_000:.1f} MB). Kiểm tra toàn vẹn: {tk['toan_ven']}."
+    )
+    return 0 if tk["toan_ven"] == "ok" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="phapluat", description="Kho tra cứu văn bản pháp luật cá nhân")
     ap.add_argument("--db", help=f"đường dẫn tệp kho dữ liệu (mặc định {default_db_path()})")
@@ -212,15 +289,39 @@ def main(argv: list[str] | None = None) -> int:
         help="không nhập văn bản vbpl.vn ghi hết hiệu lực toàn bộ (vẫn tốn một lần tải để biết tình trạng)",
     )
     p.add_argument("--ds-bo-qua", help="tệp TSV ghi thêm các văn bản bị bỏ qua vì hết hiệu lực (để tìm bản liền trước)")
+    p = sub.add_parser(
+        "tach-lai",
+        help="tách lại cấu trúc từ nguyên văn đã lưu (sau khi cập nhật bộ tách); không cần tải lại",
+    )
+    p.add_argument("so", nargs="*", help="số ký hiệu (bỏ trống: văn bản không có Điều hoặc có biểu mẫu trong Phần kết)")
+    p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ liệt kê)")
+    p.add_argument(
+        "--cho-phep-giam-dieu",
+        action="store_true",
+        help="vẫn ghi khi số Điều giảm (chỉ dùng kèm số ký hiệu cụ thể, sau khi đã xem lại)",
+    )
+    p = sub.add_parser(
+        "cap-nhat-hieu-luc",
+        help="đọc lại trang vbpl.vn của văn bản trong kho để cập nhật tình trạng hiệu lực (chạy định kỳ trên máy)",
+    )
+    p.add_argument("so", nargs="*", help="chỉ kiểm tra các số ký hiệu này (bỏ trống: mọi văn bản nguồn vbpl.vn)")
+    p.add_argument("--chi-xem", action="store_true", help="chỉ báo thay đổi, không ghi vào kho")
+    p.add_argument("--toi-da", type=int, default=300, help="số trang tải tối đa mỗi lần chạy (mặc định 300)")
+    p.add_argument("--do-tre", type=float, default=4.0, help="số giây giữa hai lần tải (tối thiểu 4)")
     p = sub.add_parser("serve", help="chạy MCP server")
     p.add_argument("--http", action="store_true", help="chạy qua HTTP (cloud), cần PHAPLUAT_TOKEN")
     p.add_argument("--host", default="0.0.0.0")
-    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")),
+                   help="cổng (mặc định lấy biến PORT mà Cloud Run đặt, nếu không có thì 8000)")
+    p = sub.add_parser(
+        "dong-goi",
+        help="tạo bản sao kho gọn, chỉ đọc, để đưa lên cloud (không sửa kho đang dùng)",
+    )
+    p.add_argument("dich", help="tệp đích, ví dụ dong-goi\\phapluat.db")
+    p.add_argument("--ghi-de", action="store_true", help="ghi đè tệp đích nếu đã có")
 
     a = ap.parse_args(argv)
     if a.db:
-        import os
-
         os.environ["PHAPLUAT_DB"] = a.db
 
     if a.cmd == "serve":
@@ -236,11 +337,24 @@ def main(argv: list[str] | None = None) -> int:
         print("Hãy nén thư mục này (chuột phải > Send to > Compressed folder) và gửi lại trong thread.")
         return 0
 
-    conn = connect()
+    if a.cmd == "dong-goi":
+        return _dong_goi(a)
+
+    # Các chế độ chỉ xem không được sửa tệp kho (kể cả đổi sang WAL hay tạo bảng).
+    chi_xem = (
+        (a.cmd == "cap-nhat-hieu-luc" and a.chi_xem)
+        or (a.cmd in ("tach-lai", "xoa") and not a.xac_nhan)
+        or a.cmd == "thong-ke"
+    )
+    conn = connect(read_only=True, immutable=False) if chi_xem else connect()
     if a.cmd == "thu-thap-vbpl":
         return _thu_thap_vbpl(conn, a)
     if a.cmd == "xoa":
         return _xoa(conn, a)
+    if a.cmd == "tach-lai":
+        return _tach_lai(conn, a)
+    if a.cmd == "cap-nhat-hieu-luc":
+        return _cap_nhat_hieu_luc(conn, a)
     if a.cmd == "nhap":
         meta = {f: getattr(a, f) for f in FIELD_ARGS if getattr(a, f)}
         meta.setdefault("nguon", "thu-cong")

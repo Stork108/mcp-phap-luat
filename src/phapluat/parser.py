@@ -33,8 +33,11 @@ TEN_LOAI = {
     "khoan": "Khoản",
     "diem": "Điểm",
     "phu_luc": "Phụ lục",
+    "mau": "Mẫu số",
+    "de_muc": "Mục",
     "mo_dau": "Phần mở đầu",
     "ket": "Phần kết",
+    "chu_thich": "Chú thích",
 }
 
 RE_PHAN = re.compile(r"^(PHẦN|Phần)\s+(THỨ\s+|thứ\s+)?([A-ZÀ-Ỹa-zà-ỹ0-9IVXLCDM]+)\b\.?\s*(.*)$")
@@ -45,7 +48,9 @@ RE_DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
 RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.\s+\S")
 RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)\s+\S")
 RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
-RE_KET = re.compile(r"^(Nơi nhận\s*:|.{0,40}(này|này đã) (được|đã được) Quốc hội .*thông qua)")
+RE_MAU = re.compile(r"^(MẪU SỐ|Mẫu số)\s*[:.]?\s*(\d+[0-9A-Za-zĐđ./\-]*)\s*[.:]?\s*(.*)$")
+RE_CHU_THICH = re.compile(r"^\[\d+\]")
+RE_KET = re.compile(r"^(Nơi nhận\s*:|XÁC THỰC VĂN BẢN HỢP NHẤT|.{0,40}(này|này đã) (được|đã được) Quốc hội .*thông qua)")
 
 
 @dataclass
@@ -56,6 +61,7 @@ class Unit:
     lines: list[str] = field(default_factory=list)
     children: list["Unit"] = field(default_factory=list)
     parent: "Unit | None" = None
+    cap: int = 0  # cấp đề mục (chỉ dùng khi tách văn bản không chia Điều)
 
     @property
     def noi_dung(self) -> str:
@@ -131,6 +137,7 @@ def parse_text(text: str) -> ParsedDocument:
     mo_dau = Unit("mo_dau", None, None)
     started = False
     in_phu_luc = False
+    sau_xac_thuc = False  # đã qua dòng "XÁC THỰC VĂN BẢN HỢP NHẤT"
     pending_title: Unit | None = None  # Chương/Phần/Mục chờ dòng tiêu đề kế tiếp
 
     def open_unit(u: Unit, level: int) -> None:
@@ -162,15 +169,40 @@ def parse_text(text: str) -> ParsedDocument:
 
         if s:
             m_pl = RE_PHU_LUC.match(s)
-            if m_pl and s.startswith("PHỤ LỤC") and started:
+            m_mau = RE_MAU.match(s)
+            if m_mau and started and len(s) <= 150 and stack and stack[0].loai in ("ket", "phu_luc", "mau"):
+                # Biểu mẫu kèm theo, sau phần ký: tách riêng từng mẫu (trong phụ lục thì là con của phụ lục).
+                opened = Unit("mau", m_mau.group(2), m_mau.group(3) or None)
+                if stack[0].loai == "phu_luc":
+                    stack = [stack[0]]
+                    opened.parent = stack[0]
+                    stack[0].children.append(opened)
+                    stack.append(opened)
+                else:
+                    open_top(opened)
+                in_phu_luc = True
+                pending_title = None if opened.tieu_de else opened
+            elif m_pl and s.startswith("PHỤ LỤC") and started:
                 opened = Unit("phu_luc", m_pl.group(2), m_pl.group(3) or None)
                 open_top(opened)
                 in_phu_luc = True
                 started = True
                 pending_title = None if opened.tieu_de else opened
+            elif not in_phu_luc and started and stack and (
+                stack[0].loai == "chu_thich"
+                or (stack[0].loai == "ket" and (sau_xac_thuc or RE_CHU_THICH.match(s)))
+            ):
+                # Chú thích cuối văn bản hợp nhất (sau "XÁC THỰC VĂN BẢN HỢP NHẤT", hoặc các dòng "[n]" sau
+                # phần ký) trích "Điều ..." của luật khác: không tách thành Điều của văn bản này.
+                # Văn bản thường có quy chế, quy định kèm theo sau "Nơi nhận" vẫn được tách Điều như cũ.
+                if RE_CHU_THICH.match(s):
+                    opened = Unit("chu_thich", s[1:s.index("]")], None)
+                    open_top(opened)
+                pending_title = None
             elif not in_phu_luc:
                 m = None
                 if started and RE_KET.match(s):
+                    sau_xac_thuc = sau_xac_thuc or s.startswith("XÁC THỰC VĂN BẢN HỢP NHẤT")
                     opened = Unit("ket", None, None)
                     open_top(opened)
                     pending_title = None
@@ -227,7 +259,103 @@ def parse_text(text: str) -> ParsedDocument:
     units = roots
     if any(x.strip() for x in mo_dau.lines):
         units = [mo_dau] + roots
+    if not any(u.loai == "dieu" for u in ParsedDocument(units, {}).walk()):
+        de_muc = _tach_de_muc(raw_lines)
+        if de_muc is not None:
+            units = de_muc
     return ParsedDocument(units=units, header=extract_header(raw_lines))
+
+
+# ---------------------------------------------------------------------------
+# Văn bản không chia Điều (hướng dẫn, công văn...): tách theo đề mục I, II / 1, 2 / 1.1 / 1.1.1 / a)
+
+_LA_MA = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV",
+          "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV"]
+RE_DM_LA_MA = re.compile(r"^([IVXL]+)\.\s+\S")
+RE_DM_SO = re.compile(r"^(\d+(?:\.\d+){0,2})\.?\s+\S")
+RE_DM_CHU = re.compile(r"^([a-zđ])\)\s+\S")
+
+
+def _de_muc_hop_le(cap: int, so: str, anh: list[Unit], cha: Unit | None) -> bool:
+    """Số đề mục phải đi đúng thứ tự so với đề mục cùng cấp trước đó (để không nhận nhầm dòng thường)."""
+    truoc = anh[-1].so if anh else None
+    if cap == 1:
+        return so == _LA_MA[_LA_MA.index(truoc) + 1] if truoc in _LA_MA[:-1] else (truoc is None and so == "I")
+    if cap == 5:
+        return _diem_hop_le(so, truoc)
+    phan = so.split(".")
+    if cap >= 3 and cha is not None and cha.cap == cap - 1 and phan[:-1] != cha.so.split("."):
+        return False
+    cuoi = int(phan[-1])
+    return cuoi == 1 if truoc is None else cuoi == int(truoc.split(".")[-1]) + 1
+
+
+def _tach_de_muc(raw_lines: list[str]) -> list[Unit] | None:
+    """Trả về danh sách đơn vị, hoặc None nếu không thấy cấu trúc đề mục nào."""
+    roots: list[Unit] = []
+    stack: list[Unit] = []
+    mo_dau = Unit("mo_dau", None, None)
+    started = False
+    tu_do = False  # sau 'Nơi nhận' hoặc trong phụ lục, mẫu: không tách tiếp
+
+    for line in raw_lines:
+        s = line.strip()
+        opened: Unit | None = None
+        if s and started and RE_PHU_LUC.match(s) and s.startswith("PHỤ LỤC"):
+            m = RE_PHU_LUC.match(s)
+            opened = Unit("phu_luc", m.group(2), m.group(3) or None)
+            stack = [opened]
+            roots.append(opened)
+            tu_do = True
+        elif s and started and tu_do and RE_MAU.match(s) and len(s) <= 150:
+            m = RE_MAU.match(s)
+            opened = Unit("mau", m.group(2), m.group(3) or None)
+            if stack and stack[0].loai == "phu_luc":
+                opened.parent = stack[0]
+                stack[0].children.append(opened)
+                stack = [stack[0], opened]
+            else:
+                stack = [opened]
+                roots.append(opened)
+        elif s and started and not tu_do and (RE_KET.match(s) or s.startswith("Trên đây là")):
+            opened = Unit("ket", None, None)
+            stack = [opened]
+            roots.append(opened)
+            tu_do = True
+        elif s and not tu_do:
+            cap, so = 0, None
+            if m := RE_DM_LA_MA.match(s):
+                cap, so = 1, m.group(1)
+            elif m := RE_DM_SO.match(s):
+                so = m.group(1)
+                cap = 2 + so.count(".")
+            elif m := RE_DM_CHU.match(s):
+                cap, so = 5, m.group(1)
+            if cap and not (cap == 5 and not stack):
+                cac_cha = [u for u in stack if u.cap and u.cap < cap]
+                cha = cac_cha[-1] if cac_cha else None
+                anh = [c for c in (cha.children if cha else roots) if c.loai == "de_muc" and c.cap == cap]
+                if _de_muc_hop_le(cap, so, anh, cha):
+                    opened = Unit("de_muc", so, None, cap=cap)
+                    tieu_de = s[len(so) + 1:].strip().lstrip(".) ").strip()
+                    if len(tieu_de) <= 200 and "\n" not in tieu_de:
+                        opened.tieu_de = tieu_de or None
+                    stack = [u for u in stack if u.cap and u.cap < cap]
+                    if cha is not None:
+                        opened.parent = cha
+                        cha.children.append(opened)
+                    else:
+                        roots.append(opened)
+                    stack.append(opened)
+                    started = True
+        if not started:
+            mo_dau.lines.append(line)
+        else:
+            for u in stack:
+                u.lines.append(line)
+    if not any(u.loai == "de_muc" for u in roots):
+        return None
+    return ([mo_dau] if any(x.strip() for x in mo_dau.lines) else []) + roots
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +374,7 @@ LOAI_VAN_BAN = [
     "QUYẾT ĐỊNH",
     "CHỈ THỊ",
     "LỆNH",
+    "HƯỚNG DẪN",
 ]
 
 CO_QUAN_PREFIX = (
