@@ -213,7 +213,7 @@ def _tach_lai(conn, a) -> int:
             print(f"SẼ TÁCH LẠI {ten}: Điều {cu} -> {moi}{canh}")
             giam += moi < cu
     if a.xac_nhan:
-        print(f"Xong: {ok} văn bản tách lại, {giam} bỏ qua vì số Điều giảm.")
+        print(f"Xong: {ok} văn bản tách lại, {giam} bỏ qua vì giảm số Điều hoặc nội dung tìm kiếm được.")
     else:
         print(f"{len(ds)} văn bản, {giam} sẽ giảm số Điều. Chưa ghi gì. Thêm --xac-nhan để tách lại.")
     return 0

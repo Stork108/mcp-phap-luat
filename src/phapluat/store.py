@@ -234,7 +234,7 @@ def can_tach_lai(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 class GiamDieu(Exception):
-    """Tách lại làm giảm số Điều: không ghi, cần người dùng xem và cho phép riêng văn bản này."""
+    """Tách lại làm giảm số Điều hoặc nội dung tìm kiếm được: không ghi, cần người dùng xem và cho phép riêng."""
 
 
 def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False) -> tuple[str, str]:
@@ -256,6 +256,16 @@ def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False)
     dieu_moi = sum(1 for u in parsed.walk() if u.loai == "dieu")
     if dieu_moi < dieu_cu and not cho_phep_giam:
         raise GiamDieu(f"số Điều giảm từ {dieu_cu} còn {dieu_moi}")
+    tim_cu = conn.execute(
+        "SELECT coalesce(sum(length(noi_dung_norm)), 0) FROM units_fts WHERE doc_id = ?", (doc_id,)
+    ).fetchone()[0]
+    tim_moi = sum(
+        len(bo_dau(u.noi_dung))
+        for u in parsed.walk()
+        if (u.loai in FTS_LOAI or (u.loai in FTS_LOAI_GOC and u.parent is None)) and u.noi_dung.strip()
+    )
+    if tim_moi < tim_cu - 500 and not cho_phep_giam:
+        raise GiamDieu(f"phần nội dung tìm kiếm được giảm từ {tim_cu} còn {tim_moi} ký tự")
     meta = {f: doc[f] for f in DOC_FIELDS}
     upsert_document(conn, meta, parsed)
     log(conn, doc_id, "tach_lai", f"{truoc} -> {dem()}")
