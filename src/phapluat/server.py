@@ -169,6 +169,8 @@ def tao_ung_dung_http():
 
         class BearerAuth(BaseHTTPMiddleware):
             async def dispatch(self, request, call_next):
+                if request.url.path == "/suc-khoe":
+                    return PlainTextResponse("ok")
                 gui = request.headers.get("authorization", "")
                 if not hmac.compare_digest(gui.encode(), f"Bearer {token}".encode()):
                     return JSONResponse({"error": "unauthorized"}, status_code=401)

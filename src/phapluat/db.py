@@ -109,7 +109,9 @@ def chi_doc() -> bool:
     return os.environ.get("PHAPLUAT_CHI_DOC", "").strip().lower() in ("1", "true", "co", "có")
 
 
-def connect(path: str | os.PathLike | None = None, read_only: bool | None = None) -> sqlite3.Connection:
+def connect(
+    path: str | os.PathLike | None = None, read_only: bool | None = None, immutable: bool = True
+) -> sqlite3.Connection:
     db_path = Path(path) if path else default_db_path()
     if read_only is None:
         read_only = chi_doc()
@@ -117,7 +119,9 @@ def connect(path: str | os.PathLike | None = None, read_only: bool | None = None
         if not db_path.exists():
             raise FileNotFoundError(f"Không thấy kho dữ liệu {db_path}")
         # immutable=1: tệp không bao giờ đổi khi máy chủ chạy, SQLite không cần khóa hay tệp phụ.
-        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro&immutable=1", uri=True,
+        # Kho đang dùng trên máy (có thể đang được ghi) thì mở mode=ro thường (immutable=False).
+        tham_so = "mode=ro&immutable=1" if immutable else "mode=ro"
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?{tham_so}", uri=True,
                                check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn

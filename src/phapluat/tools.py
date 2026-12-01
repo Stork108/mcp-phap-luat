@@ -443,6 +443,27 @@ def lay_toan_van(conn, van_ban: str, co_quan: str | None = None, trang: int = 1)
 # 4. Tra cứu tuân thủ
 
 
+_DIEU_CHUNG = re.compile(
+    r"^(pham vi dieu chinh|doi tuong ap dung|doi tuong bi xu phat.*|pham vi dieu chinh va doi tuong ap dung|hieu luc thi hanh|"
+    r"hieu luc|dieu khoan chuyen tiep|quy dinh chuyen tiep|chuyen tiep|trach nhiem thi hanh|to chuc thuc hien|"
+    r"dieu khoan thi hanh|sua doi, bo sung, bai bo mot so van ban.*)\.?$"
+)
+
+
+def _he_so_dieu_chung(loai: str, tieu_de: str | None) -> float:
+    """Hệ số nhân điểm: phần mở đầu và điều chung ít khi là câu trả lời trực tiếp cho một tình huống."""
+    if loai == "mo_dau":
+        return 0.4
+    if loai == "dieu" and tieu_de and _DIEU_CHUNG.match(bo_dau(tieu_de)):
+        return 0.5
+    return 1.0
+
+
+def _khoa_noi_dung(noi_dung: str) -> str:
+    t = re.sub(r"\[\d+\]", "", bo_dau(noi_dung))
+    return re.sub(r"[^0-9a-z]+", "", t)[:400]
+
+
 def tra_cuu_tuan_thu(
     conn,
     tinh_huong: str,
@@ -456,11 +477,14 @@ def tra_cuu_tuan_thu(
         return "Mô tả tình huống trống."
     dk = _dat_pham_vi(conn, pham_vi, tinh)
     hits = conn.execute(
-        "SELECT f.unit_id, f.doc_id, bm25(units_fts) AS rank FROM units_fts f "
-        f"WHERE units_fts MATCH ?{dk} ORDER BY rank LIMIT 200",
+        "SELECT f.unit_id, f.doc_id, bm25(units_fts) AS rank, u.loai, u.tieu_de FROM units_fts f "
+        f"JOIN units u ON u.id = f.unit_id WHERE units_fts MATCH ?{dk} ORDER BY rank LIMIT 300",
         (q,),
     ).fetchall()
+    # bm25 âm, càng nhỏ càng liên quan; hạ điểm phần mở đầu và các điều chung (phạm vi, đối tượng, hiệu lực...)
+    hits = sorted(hits, key=lambda h: h["rank"] * _he_so_dieu_chung(h["loai"], h["tieu_de"]))
     out = []
+    da_co: dict[str, str] = {}
     for h in hits:
         doc = conn.execute("SELECT * FROM documents WHERE id = ?", (h["doc_id"],)).fetchone()
         tt, _ = _tinh_trang(doc)
@@ -469,13 +493,18 @@ def tra_cuu_tuan_thu(
         if linh_vuc and bo_dau(linh_vuc) not in bo_dau(doc["linh_vuc"] or ""):
             continue
         u = conn.execute("SELECT duong_dan, noi_dung FROM units WHERE id = ?", (h["unit_id"],)).fetchone()
+        # cùng nguyên văn (ví dụ luật gốc và văn bản hợp nhất): chỉ hiện một lần, ghi chú nơi còn lại
+        khoa = _khoa_noi_dung(u["noi_dung"])
+        nhan = f"{doc['so_ky_hieu']} ({doc['co_quan_ban_hanh']}) – {u['duong_dan']}"
+        if khoa in da_co:
+            i = int(da_co[khoa])
+            out[i] = out[i].replace("\nTình trạng:", f"\nCùng nội dung tại: {nhan}\nTình trạng:", 1)
+            continue
         text = u["noi_dung"]
         if len(text) > 4000:
             text = text[:4000] + "\n[…đã rút gọn, dùng trich_dieu_khoan để lấy đủ]"
-        out.append(
-            f"### {doc['so_ky_hieu']} ({doc['co_quan_ban_hanh']}) – {u['duong_dan']}\n"
-            f"Tình trạng: {tt}\n\n{text}"
-        )
+        da_co[khoa] = str(len(out))
+        out.append(f"### {nhan}\nTình trạng: {tt}\n\n{text}")
         if len(out) >= gioi_han:
             break
     if not out:

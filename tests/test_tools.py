@@ -285,3 +285,39 @@ def test_tach_lai_tu_nguyen_van_da_luu(tmp_path):
     assert can_tach_lai(c) == []
     assert "Kiểm tra căn cứ pháp lý" in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II > 2.1")
     assert "THÔNG BÁO THỤ LÝ" in tools.trich_dieu_khoan(c, "99/2099/NQ-HĐTP", muc="Mẫu số 02-DS")
+
+
+def test_tra_cuu_gop_noi_dung_trung_va_ha_diem_dieu_chung(tmp_path):
+    c = connect(tmp_path / "g.db")
+    goc = (
+        "QUỐC HỘI\nSố: 9/2099/QH99\n\nLUẬT\nMẪU\n\nĐiều 1. Phạm vi điều chỉnh\n"
+        "Luật này quy định về đóng bảo hiểm mẫu.\n"
+        "Điều 2. Mức đóng bảo hiểm mẫu\nMức đóng bảo hiểm mẫu bằng 8% tiền lương.\n"
+    )
+    hn = goc.replace("Số: 9/2099/QH99", "Số: 9/VBHN-VPQH").replace("8% tiền lương.", "8% tiền lương.[1]")
+    for so, t in (("9/2099/QH99", goc), ("9/VBHN-VPQH", hn)):
+        upsert_document(c, {"so_ky_hieu": so, "co_quan_ban_hanh": "Quốc hội", "trich_yeu": "Luật mẫu",
+                            "tinh_trang_nguon": "Còn hiệu lực", "ngay_hieu_luc": "2099-01-01"}, parse_text(t))
+    out = tools.tra_cuu_tuan_thu(c, "mức đóng bảo hiểm mẫu")
+    tieu_de = [l for l in out.splitlines() if l.startswith("### ")]
+    assert "Điều 2" in tieu_de[0]
+    assert sum("Điều 2" in l for l in tieu_de) == 1
+    assert "Cùng nội dung tại:" in out
+
+
+def test_chi_xem_khong_sua_tep_kho(tmp_path):
+    import hashlib
+
+    from phapluat.cli import main
+
+    db = tmp_path / "k.db"
+    c = connect(db)
+    nhap_tep(c, str(FIX), {"tinh_trang_nguon": "Còn hiệu lực", "nguon": "kiem-thu"})
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    c.execute("PRAGMA journal_mode = DELETE")
+    c.close()
+    truoc = hashlib.sha256(db.read_bytes()).hexdigest()
+    for lenh in (["cap-nhat-hieu-luc", "--chi-xem"], ["tach-lai"], ["thong-ke"], ["xoa", "999/2099/NĐ-CP"]):
+        main(["--db", str(db), *lenh])
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == truoc
+    assert not Path(str(db) + "-wal").exists()

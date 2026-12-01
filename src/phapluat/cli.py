@@ -317,7 +317,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "dong-goi":
         return _dong_goi(a)
 
-    conn = connect()
+    # Các chế độ chỉ xem không được sửa tệp kho (kể cả đổi sang WAL hay tạo bảng).
+    chi_xem = (
+        (a.cmd == "cap-nhat-hieu-luc" and a.chi_xem)
+        or (a.cmd in ("tach-lai", "xoa") and not a.xac_nhan)
+        or a.cmd == "thong-ke"
+    )
+    conn = connect(read_only=True, immutable=False) if chi_xem else connect()
     if a.cmd == "thu-thap-vbpl":
         return _thu_thap_vbpl(conn, a)
     if a.cmd == "xoa":
