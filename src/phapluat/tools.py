@@ -478,7 +478,7 @@ def tra_cuu_tuan_thu(
     dk = _dat_pham_vi(conn, pham_vi, tinh)
     hits = conn.execute(
         "SELECT f.unit_id, f.doc_id, bm25(units_fts) AS rank, u.loai, u.tieu_de FROM units_fts f "
-        f"JOIN units u ON u.id = f.unit_id WHERE units_fts MATCH ?{dk} ORDER BY rank LIMIT 300",
+        f"JOIN units u ON u.id = f.unit_id WHERE units_fts MATCH ?{dk} ORDER BY rank LIMIT 200",
         (q,),
     ).fetchall()
     # bm25 âm, càng nhỏ càng liên quan; hạ điểm phần mở đầu và các điều chung (phạm vi, đối tượng, hiệu lực...)
@@ -566,6 +566,9 @@ def _trich_muc(conn, doc, muc: str) -> str:
     else:
         loai = ["de_muc"]
         phan = [p.strip().rstrip(".").removeprefix("muc").strip() for p in qn.split(">") if p.strip()]
+        # 'II.3.2' hiểu như 'II > 3.2'
+        if len(phan) == 1 and (m := re.match(r"^([ivxl]+)\.(\d.*)$", phan[0])):
+            phan = [m.group(1), m.group(2)]
     if not phan or not phan[-1]:
         return _the_van_ban(doc) + f"\n\nKhông hiểu đề mục '{muc}'."
     rows = conn.execute(
@@ -596,6 +599,11 @@ def _trich_muc(conn, doc, muc: str) -> str:
         cands = [r for r in cands if khop(r)]
     if not cands:
         return _the_van_ban(doc) + f"\n\nVăn bản này không có đề mục '{muc}'."
+    if len(cands) > 1 and loai != ["de_muc"]:
+        # Danh mục biểu mẫu (một dòng "Mẫu số 01: ...") và biểu mẫu thật cùng số: lấy biểu mẫu thật.
+        theo_do_dai = sorted(cands, key=lambda r: len(r["noi_dung"]), reverse=True)
+        if len(theo_do_dai[0]["noi_dung"]) >= 3 * len(theo_do_dai[1]["noi_dung"]):
+            cands = theo_do_dai[:1]
     if len(cands) > 1:
         ds = "\n".join(f"- {r['duong_dan']}" for r in cands[:20])
         return _the_van_ban(doc) + (

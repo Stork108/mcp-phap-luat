@@ -233,8 +233,15 @@ def can_tach_lai(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def tach_lai(conn: sqlite3.Connection, doc_id: int) -> tuple[str, str]:
-    """Tách lại cấu trúc từ nguyên văn đã lưu, giữ nguyên thông tin văn bản và quan hệ. Trả về (trước, sau)."""
+class GiamDieu(Exception):
+    """Tách lại làm giảm số Điều: không ghi, cần người dùng xem và cho phép riêng văn bản này."""
+
+
+def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False) -> tuple[str, str]:
+    """Tách lại cấu trúc từ nguyên văn đã lưu, giữ nguyên thông tin văn bản và quan hệ. Trả về (trước, sau).
+
+    Nếu số Điều giảm thì không ghi gì và báo GiamDieu, trừ khi cho_phep_giam.
+    """
     from .parser import parse_text
 
     doc = dict(conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone())
@@ -245,6 +252,10 @@ def tach_lai(conn: sqlite3.Connection, doc_id: int) -> tuple[str, str]:
 
     truoc = dem()
     parsed = parse_text(toan_van_da_luu(conn, doc_id))
+    dieu_cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (doc_id,)).fetchone()[0]
+    dieu_moi = sum(1 for u in parsed.walk() if u.loai == "dieu")
+    if dieu_moi < dieu_cu and not cho_phep_giam:
+        raise GiamDieu(f"số Điều giảm từ {dieu_cu} còn {dieu_moi}")
     meta = {f: doc[f] for f in DOC_FIELDS}
     upsert_document(conn, meta, parsed)
     log(conn, doc_id, "tach_lai", f"{truoc} -> {dem()}")

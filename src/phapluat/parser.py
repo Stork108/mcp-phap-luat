@@ -137,6 +137,7 @@ def parse_text(text: str) -> ParsedDocument:
     mo_dau = Unit("mo_dau", None, None)
     started = False
     in_phu_luc = False
+    sau_xac_thuc = False  # đã qua dòng "XÁC THỰC VĂN BẢN HỢP NHẤT"
     pending_title: Unit | None = None  # Chương/Phần/Mục chờ dòng tiêu đề kế tiếp
 
     def open_unit(u: Unit, level: int) -> None:
@@ -187,9 +188,13 @@ def parse_text(text: str) -> ParsedDocument:
                 in_phu_luc = True
                 started = True
                 pending_title = None if opened.tieu_de else opened
-            elif not in_phu_luc and started and stack and stack[0].loai in ("ket", "chu_thich"):
-                # Sau phần ký không còn Điều, Chương...: chú thích cuối văn bản hợp nhất có trích
-                # "Điều ..." của luật khác, không được tách thành Điều của văn bản này.
+            elif not in_phu_luc and started and stack and (
+                stack[0].loai == "chu_thich"
+                or (stack[0].loai == "ket" and (sau_xac_thuc or RE_CHU_THICH.match(s)))
+            ):
+                # Chú thích cuối văn bản hợp nhất (sau "XÁC THỰC VĂN BẢN HỢP NHẤT", hoặc các dòng "[n]" sau
+                # phần ký) trích "Điều ..." của luật khác: không tách thành Điều của văn bản này.
+                # Văn bản thường có quy chế, quy định kèm theo sau "Nơi nhận" vẫn được tách Điều như cũ.
                 if RE_CHU_THICH.match(s):
                     opened = Unit("chu_thich", s[1:s.index("]")], None)
                     open_top(opened)
@@ -197,6 +202,7 @@ def parse_text(text: str) -> ParsedDocument:
             elif not in_phu_luc:
                 m = None
                 if started and RE_KET.match(s):
+                    sau_xac_thuc = sau_xac_thuc or s.startswith("XÁC THỰC VĂN BẢN HỢP NHẤT")
                     opened = Unit("ket", None, None)
                     open_top(opened)
                     pending_title = None
@@ -311,7 +317,7 @@ def _tach_de_muc(raw_lines: list[str]) -> list[Unit] | None:
             else:
                 stack = [opened]
                 roots.append(opened)
-        elif s and started and not tu_do and RE_KET.match(s):
+        elif s and started and not tu_do and (RE_KET.match(s) or s.startswith("Trên đây là")):
             opened = Unit("ket", None, None)
             stack = [opened]
             roots.append(opened)

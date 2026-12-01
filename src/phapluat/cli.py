@@ -179,8 +179,12 @@ def _cap_nhat_hieu_luc(conn, a) -> int:
 
 
 def _tach_lai(conn, a) -> int:
-    from .store import can_tach_lai, find_documents, tach_lai
+    from .parser import parse_text
+    from .store import GiamDieu, can_tach_lai, find_documents, tach_lai, toan_van_da_luu
 
+    if a.cho_phep_giam_dieu and not a.so:
+        print("--cho-phep-giam-dieu chỉ dùng kèm số ký hiệu cụ thể.")
+        return 1
     if a.so:
         ds = []
         for so in a.so:
@@ -191,13 +195,27 @@ def _tach_lai(conn, a) -> int:
             ds.append(rows[0])
     else:
         ds = can_tach_lai(conn)
+    ok = giam = 0
     for d in ds:
+        ten = f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']})"
         if a.xac_nhan:
-            truoc, sau = tach_lai(conn, d["id"])
-            print(f"ĐÃ TÁCH LẠI {d['so_ky_hieu']} ({d['co_quan_ban_hanh']}): {truoc} -> {sau}")
+            try:
+                truoc, sau = tach_lai(conn, d["id"], a.cho_phep_giam_dieu)
+                print(f"ĐÃ TÁCH LẠI {ten}: {truoc} -> {sau}")
+                ok += 1
+            except GiamDieu as e:
+                print(f"BỎ QUA {ten}: {e}. Xem lại rồi chạy riêng văn bản này với --cho-phep-giam-dieu nếu đúng.")
+                giam += 1
         else:
-            print(f"SẼ TÁCH LẠI {d['so_ky_hieu']} ({d['co_quan_ban_hanh']})")
-    print(f"{len(ds)} văn bản." + ("" if a.xac_nhan else " Chưa ghi gì. Thêm --xac-nhan để tách lại."))
+            cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (d["id"],)).fetchone()[0]
+            moi = sum(1 for u in parse_text(toan_van_da_luu(conn, d["id"])).walk() if u.loai == "dieu")
+            canh = "  (GIẢM ĐIỀU: sẽ bỏ qua nếu không cho phép riêng)" if moi < cu else ""
+            print(f"SẼ TÁCH LẠI {ten}: Điều {cu} -> {moi}{canh}")
+            giam += moi < cu
+    if a.xac_nhan:
+        print(f"Xong: {ok} văn bản tách lại, {giam} bỏ qua vì số Điều giảm.")
+    else:
+        print(f"{len(ds)} văn bản, {giam} sẽ giảm số Điều. Chưa ghi gì. Thêm --xac-nhan để tách lại.")
     return 0
 
 
@@ -277,6 +295,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("so", nargs="*", help="số ký hiệu (bỏ trống: văn bản không có Điều hoặc có biểu mẫu trong Phần kết)")
     p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ liệt kê)")
+    p.add_argument(
+        "--cho-phep-giam-dieu",
+        action="store_true",
+        help="vẫn ghi khi số Điều giảm (chỉ dùng kèm số ký hiệu cụ thể, sau khi đã xem lại)",
+    )
     p = sub.add_parser(
         "cap-nhat-hieu-luc",
         help="đọc lại trang vbpl.vn của văn bản trong kho để cập nhật tình trạng hiệu lực (chạy định kỳ trên máy)",

@@ -84,3 +84,32 @@ DANH MỤC MẪU
     loai = [u.loai for u in p.units]
     assert loai == ["mo_dau", "dieu", "dieu", "ket", "chu_thich", "chu_thich", "phu_luc"]
     assert "Điều 80. Điều khoản chuyển tiếp" in p.units[5].noi_dung
+
+
+def test_quy_che_kem_theo_sau_noi_nhan_van_tach_dieu():
+    from phapluat.parser import parse_text
+
+    text = """ỦY BAN NHÂN DÂN TỈNH MẪU
+Số: 1/2099/QĐ-UBND
+
+QUYẾT ĐỊNH
+Ban hành Quy chế mẫu
+
+Điều 1. Ban hành kèm theo Quyết định này Quy chế mẫu.
+Điều 2. Quyết định này có hiệu lực mẫu.
+
+Nơi nhận:
+- Như Điều 2;
+CHỦ TỊCH
+
+QUY CHẾ
+Mẫu
+Chương I
+QUY ĐỊNH CHUNG
+Điều 1. Phạm vi
+Quy chế này quy định mẫu.
+Điều 2. Đối tượng
+Áp dụng mẫu.
+"""
+    dieu = [u for u in parse_text(text).walk() if u.loai == "dieu"]
+    assert len(dieu) == 4

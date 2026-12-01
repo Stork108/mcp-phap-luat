@@ -238,6 +238,7 @@ def test_van_ban_khong_chia_dieu_tach_theo_de_muc(tmp_path):
     out = tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="2.2")
     assert "Thời hạn nghiên cứu là 10 ngày" in out and "b) Đối với vụ việc phức tạp" in out
     assert "Có 2 đề mục" in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="2.1")
+    assert "Kiểm tra căn cứ pháp lý" in tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II.2.1")
     out = tools.trich_dieu_khoan(c, "99/HD-VKSTC", muc="II > 2.1")
     assert "Kiểm tra căn cứ pháp lý" in out and "Nơi nhận" not in out
     # mục II giữ nguyên văn cả các mục con; dòng "Năm 2099" không bị nhận là đề mục
@@ -253,7 +254,7 @@ def test_bieu_mau_sau_phan_ky_la_mau_khong_phai_phan_ket(tmp_path):
     nhap_tep(c, str(Path(__file__).parent / "fixtures" / "mau_nghi_quyet_bieu_mau.txt"),
              {"tinh_trang_nguon": "Còn hiệu lực", "nguon": "kiem-thu"})
     loai = [r[0] for r in c.execute("SELECT loai FROM units WHERE parent_id IS NULL ORDER BY thu_tu")]
-    assert loai.count("mau") == 2 and loai.count("ket") == 1
+    assert loai.count("mau") == 4 and loai.count("ket") == 1
     assert c.execute("SELECT count(*) FROM units WHERE loai='dieu'").fetchone()[0] == 2
     ket = c.execute("SELECT noi_dung FROM units WHERE loai='ket'").fetchone()[0]
     assert "Mẫu số" not in ket
@@ -321,3 +322,19 @@ def test_chi_xem_khong_sua_tep_kho(tmp_path):
         main(["--db", str(db), *lenh])
     assert hashlib.sha256(db.read_bytes()).hexdigest() == truoc
     assert not Path(str(db) + "-wal").exists()
+
+
+def test_tach_lai_khong_ghi_khi_giam_dieu(tmp_path):
+    from phapluat.store import GiamDieu, tach_lai
+
+    c = connect(tmp_path / "gd.db")
+    p = parse_text("CHÍNH PHỦ\nSố: 5/2099/NĐ-CP\n\nNGHỊ ĐỊNH\nMẪU\n\nĐiều 1. Mẫu\nNội dung.\n")
+    from phapluat.parser import Unit
+    # giả lập kho cũ có thêm một Điều sai
+    p.units.append(Unit("dieu", "2", "Sai", lines=["Điều 2 sai"]))
+    doc_id = upsert_document(c, {"so_ky_hieu": "5/2099/NĐ-CP", "co_quan_ban_hanh": "X", "trich_yeu": "t"}, p)
+    with pytest.raises(GiamDieu):
+        tach_lai(c, doc_id)
+    assert c.execute("SELECT count(*) FROM units WHERE loai='dieu'").fetchone()[0] == 2
+    tach_lai(c, doc_id, cho_phep_giam=True)
+    assert c.execute("SELECT count(*) FROM units WHERE loai='dieu'").fetchone()[0] == 1
