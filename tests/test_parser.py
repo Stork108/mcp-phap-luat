@@ -50,3 +50,37 @@ def test_verbatim_roundtrip():
     rebuilt = "\n".join(u.noi_dung for u in p.units)
     norm = lambda s: [l for l in s.split("\n") if l.strip()]  # noqa: E731
     assert norm(rebuilt) == norm(original)
+
+
+def test_chu_thich_cuoi_van_ban_hop_nhat_khong_tach_thanh_dieu():
+    from phapluat.parser import parse_text
+
+    text = """VĂN PHÒNG QUỐC HỘI
+Số: 99/VBHN-VPQH
+
+BỘ LUẬT
+MẪU
+
+Điều 1. Phạm vi
+Bộ luật này quy định mẫu.[1]
+Điều 2. Hiệu lực
+Bộ luật này có hiệu lực mẫu.
+
+XÁC THỰC VĂN BẢN HỢP NHẤT
+CHỦ NHIỆM
+
+[1] Luật số 1/2099/QH99 sửa đổi một số luật có căn cứ ban hành như sau:
+"Điều 218. Hiệu lực thi hành
+1. Luật này có hiệu lực mẫu."
+[2] Điều 80 Luật mẫu khác quy định như sau:
+Điều 80. Điều khoản chuyển tiếp
+Văn bản mẫu tiếp tục áp dụng.
+PHỤ LỤC I
+DANH MỤC MẪU
+"""
+    p = parse_text(text)
+    dieu = [u.so for u in p.walk() if u.loai == "dieu"]
+    assert dieu == ["1", "2"]
+    loai = [u.loai for u in p.units]
+    assert loai == ["mo_dau", "dieu", "dieu", "ket", "chu_thich", "chu_thich", "phu_luc"]
+    assert "Điều 80. Điều khoản chuyển tiếp" in p.units[5].noi_dung

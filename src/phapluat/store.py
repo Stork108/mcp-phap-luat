@@ -222,12 +222,14 @@ def toan_van_da_luu(conn: sqlite3.Connection, doc_id: int) -> str:
 
 
 def can_tach_lai(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Văn bản tách theo cách cũ có thể chưa đúng: không có Điều, hoặc Phần kết chứa biểu mẫu."""
+    """Văn bản tách theo cách cũ có thể chưa đúng: không có Điều, Phần kết chứa biểu mẫu, hoặc trùng số Điều
+    (thường do chú thích cuối văn bản hợp nhất trích Điều của luật khác)."""
     return conn.execute(
         "SELECT d.* FROM documents d WHERE NOT EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
         "u.loai IN ('dieu', 'de_muc', 'mau')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
         "u.loai = 'ket' AND (u.noi_dung LIKE '%' || char(10) || 'Mẫu số%' OR u.noi_dung LIKE '%' || char(10) "
-        "|| 'MẪU SỐ%')) ORDER BY d.so_ky_hieu"
+        "|| 'MẪU SỐ%')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND u.loai = 'dieu' AND "
+        "u.duong_dan NOT LIKE '%Điều % > %Điều %' GROUP BY u.so HAVING count(*) > 1) ORDER BY d.so_ky_hieu"
     ).fetchall()
 
 

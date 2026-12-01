@@ -37,6 +37,7 @@ TEN_LOAI = {
     "de_muc": "Mục",
     "mo_dau": "Phần mở đầu",
     "ket": "Phần kết",
+    "chu_thich": "Chú thích",
 }
 
 RE_PHAN = re.compile(r"^(PHẦN|Phần)\s+(THỨ\s+|thứ\s+)?([A-ZÀ-Ỹa-zà-ỹ0-9IVXLCDM]+)\b\.?\s*(.*)$")
@@ -48,7 +49,8 @@ RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.\s+\S")
 RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)\s+\S")
 RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
 RE_MAU = re.compile(r"^(MẪU SỐ|Mẫu số)\s*[:.]?\s*(\d+[0-9A-Za-zĐđ./\-]*)\s*[.:]?\s*(.*)$")
-RE_KET = re.compile(r"^(Nơi nhận\s*:|.{0,40}(này|này đã) (được|đã được) Quốc hội .*thông qua)")
+RE_CHU_THICH = re.compile(r"^\[\d+\]")
+RE_KET = re.compile(r"^(Nơi nhận\s*:|XÁC THỰC VĂN BẢN HỢP NHẤT|.{0,40}(này|này đã) (được|đã được) Quốc hội .*thông qua)")
 
 
 @dataclass
@@ -185,6 +187,13 @@ def parse_text(text: str) -> ParsedDocument:
                 in_phu_luc = True
                 started = True
                 pending_title = None if opened.tieu_de else opened
+            elif not in_phu_luc and started and stack and stack[0].loai in ("ket", "chu_thich"):
+                # Sau phần ký không còn Điều, Chương...: chú thích cuối văn bản hợp nhất có trích
+                # "Điều ..." của luật khác, không được tách thành Điều của văn bản này.
+                if RE_CHU_THICH.match(s):
+                    opened = Unit("chu_thich", s[1:s.index("]")], None)
+                    open_top(opened)
+                pending_title = None
             elif not in_phu_luc:
                 m = None
                 if started and RE_KET.match(s):
