@@ -113,3 +113,50 @@ Quy chế này quy định mẫu.
 """
     dieu = [u for u in parse_text(text).walk() if u.loai == "dieu"]
     assert len(dieu) == 4
+
+
+def test_vbhn_khoi_ky_dang_bang_va_chu_thich_trich_dieu_luat_khac():
+    """Mô phỏng cấu trúc thật của 21/VBHN-VPQH: khối ký là bảng ' | XÁC THỰC...', không có Nơi nhận."""
+    from phapluat.parser import parse_text
+
+    text = """VĂN PHÒNG QUỐC HỘI
+Số: 99/VBHN-VPQH | Hà Nội, ngày 12 tháng 02 năm 2099
+
+BỘ LUẬT
+MẪU
+
+Chương I
+QUY ĐỊNH CHUNG
+Điều 80. Quyền mẫu[1]
+1.[2] Khoản đầu mẫu.
+2. Khoản hai mẫu.
+a)[3] Điểm a mẫu;
+b) Điểm b mẫu.
+Chương II
+ĐIỀU KHOẢN THI HÀNH[4]
+Điều 88. Hiệu lực thi hành
+Bộ luật này có hiệu lực mẫu.
+
+ | XÁC THỰC VĂN BẢN HỢP NHẤT
+CHỦ NHIỆM
+
+[1] Điều này được sửa đổi mẫu.
+
+[4] Điều 79 và Điều 80 của Luật mẫu khác quy định như sau:
+“Điều 79. Hiệu lực thi hành
+1. Luật này có hiệu lực mẫu.
+Điều 80. Điều khoản chuyển tiếp
+1. Chuyển tiếp mẫu.”.
+Điều 87 và Điều 88 của Luật mẫu thứ ba quy định như sau:
+“Điều 88. Điều khoản chuyển tiếp
+1. Mẫu.”.
+"""
+    p = parse_text(text)
+    dieu = [u for u in p.walk() if u.loai == "dieu"]
+    assert [u.so for u in dieu] == ["80", "88"]
+    assert [c.so for c in dieu[0].children if c.loai == "khoan"] == ["1", "2"]
+    k2 = [c for c in dieu[0].children if c.loai == "khoan"][1]
+    assert [c.so for c in k2.children] == ["a", "b"]
+    assert "XÁC THỰC" not in dieu[1].noi_dung
+    loai = [u.loai for u in p.units]
+    assert loai[-3:] == ["ket", "chu_thich", "chu_thich"]
