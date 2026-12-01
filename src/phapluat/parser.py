@@ -45,8 +45,8 @@ RE_CHUONG = re.compile(r"^(CHƯƠNG|Chương)\s+([IVXLCDM]+|\d+)\b\.?\s*(.*)$")
 RE_MUC = re.compile(r"^(MỤC|Mục)\s+(\d+)\b\.?\s*(.*)$")
 RE_TIEU_MUC = re.compile(r"^(TIỂU MỤC|Tiểu mục)\s+(\d+)\b\.?\s*(.*)$")
 RE_DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
-RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.\s+\S")
-RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)\s+\S")
+RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.(?:\[\d+\]\s*|\s+)\S")  # "1.[5] ..." trong văn bản hợp nhất
+RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)(?:\[\d+\]\s*|\s+)\S")
 RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
 RE_MAU = re.compile(r"^(MẪU SỐ|Mẫu số)\s*[:.]?\s*(\d+[0-9A-Za-zĐđ./\-]*)\s*[.:]?\s*(.*)$")
 RE_CHU_THICH = re.compile(r"^\[\d+\]")
@@ -165,6 +165,8 @@ def parse_text(text: str) -> ParsedDocument:
 
     for line in raw_lines:
         s = line.strip()
+        # Khối ký thường là bảng chuyển thành chữ: " | XÁC THỰC VĂN BẢN HỢP NHẤT"
+        s_ket = re.sub(r"^\|\s*", "", s)
         opened: Unit | None = None
 
         if s:
@@ -201,8 +203,8 @@ def parse_text(text: str) -> ParsedDocument:
                 pending_title = None
             elif not in_phu_luc:
                 m = None
-                if started and RE_KET.match(s):
-                    sau_xac_thuc = sau_xac_thuc or s.startswith("XÁC THỰC VĂN BẢN HỢP NHẤT")
+                if started and RE_KET.match(s_ket):
+                    sau_xac_thuc = sau_xac_thuc or s_ket.startswith("XÁC THỰC VĂN BẢN HỢP NHẤT")
                     opened = Unit("ket", None, None)
                     open_top(opened)
                     pending_title = None
