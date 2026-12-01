@@ -137,6 +137,20 @@ Khi bộ tách cấu trúc được cải tiến (ví dụ tách biểu mẫu "M
 
 Thông tin văn bản và quan hệ được giữ nguyên. Có thể nêu số ký hiệu cụ thể: `phapluat tach-lai 13/HD-VKSTC --xac-nhan`.
 
+## Nhập phụ lục từ tệp đính kèm
+
+Nút "Tải về" trên vbpl.vn có reCAPTCHA và đi qua đường dẫn robots.txt cấm, nên công cụ không tự tải tệp đính kèm. Tải tay tệp phụ lục (vbpl.vn, Công báo, Thư viện Pháp luật) rồi nhập vào văn bản đã có trong kho:
+
+```
+.venv\Scripts\phapluat nhap-phu-luc 293/2025/NĐ-CP VBPL\phu-luc\293-2025-phu-luc.docx              # chỉ đọc tệp, báo trước
+.venv\Scripts\phapluat nhap-phu-luc 293/2025/NĐ-CP VBPL\phu-luc\293-2025-phu-luc.docx --xac-nhan  # ghi vào kho
+```
+
+- Nhận .docx, .pdf có lớp chữ, .xlsx, .txt. Tệp .doc, .xls cũ: lưu lại thành .docx, .xlsx trước.
+- Nhiều tệp thì liệt kê theo đúng thứ tự phụ lục trong văn bản. Số ký hiệu trùng giữa các tỉnh thì thêm `--tinh "Đồng Nai"` hoặc `--co-quan`.
+- Tệp không mở đầu bằng tiêu đề phụ lục được thêm dòng `PHỤ LỤC (tệp đính kèm: <tên tệp>)` để tách và ghi nguồn. Cảnh báo của văn bản ghi rõ ngày nhập và tên tệp.
+- Không ghi nếu làm giảm số Điều; nhập lại cùng tệp thì được nhận ra và bỏ qua.
+
 ## Cập nhật hiệu lực định kỳ
 
 Chạy trên máy (vbpl.vn chỉ truy cập được từ máy cá nhân), ví dụ mỗi tuần một lần:

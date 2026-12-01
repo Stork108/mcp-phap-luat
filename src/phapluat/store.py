@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime
 
 from .parser import ParsedDocument
@@ -222,13 +223,13 @@ def toan_van_da_luu(conn: sqlite3.Connection, doc_id: int) -> str:
 
 
 def can_tach_lai(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Văn bản tách theo cách cũ có thể chưa đúng: không có Điều, Phần kết chứa biểu mẫu, hoặc trùng số Điều
+    """Văn bản tách theo cách cũ có thể chưa đúng: không có Điều, Phần kết chứa biểu mẫu hoặc phụ lục, hoặc trùng số Điều
     (thường do chú thích cuối văn bản hợp nhất trích Điều của luật khác)."""
     return conn.execute(
         "SELECT d.* FROM documents d WHERE NOT EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
         "u.loai IN ('dieu', 'de_muc', 'mau')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND "
         "u.loai = 'ket' AND (u.noi_dung LIKE '%' || char(10) || 'Mẫu số%' OR u.noi_dung LIKE '%' || char(10) "
-        "|| 'MẪU SỐ%')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND u.loai = 'dieu' AND "
+        "|| 'MẪU SỐ%' OR u.noi_dung LIKE '%' || char(10) || 'Phụ lục%')) OR EXISTS (SELECT 1 FROM units u WHERE u.doc_id = d.id AND u.loai = 'dieu' AND "
         "u.duong_dan NOT LIKE '%Điều % > %Điều %' GROUP BY u.so HAVING count(*) > 1) ORDER BY d.so_ky_hieu"
     ).fetchall()
 
@@ -269,5 +270,97 @@ def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False)
     meta = {f: doc[f] for f in DOC_FIELDS}
     upsert_document(conn, meta, parsed)
     log(conn, doc_id, "tach_lai", f"{truoc} -> {dem()}")
+    conn.commit()
+    return truoc, dem()
+
+
+# ---------------------------------------------------------------------------
+# Nhập phụ lục từ tệp đính kèm (tải tay từ vbpl.vn, Công báo...) vào văn bản đã có trong kho
+
+_RE_CB_THIEU_PL = re.compile(r"\s*Văn bản nhắc tới phụ lục kèm theo nhưng toàn văn trên trang không có phụ lục\.")
+_RE_CB_TEP = re.compile(r"\s*Trang có tệp đính kèm chưa nhập \(bản gốc hoặc phụ lục, cần xem trên trang\):.*?\.(?=\s+[A-ZÀ-Ỹ]|$)")
+
+
+@dataclass
+class PhuLucMoi:
+    tep: str
+    chu: str
+    canh_bao: list[str]
+    them_tieu_de: bool  # tệp không có dòng tiêu đề phụ lục: thêm dòng ghi tên tệp
+    da_co: bool  # nội dung đã có trong kho: bỏ qua
+
+
+def _dau_noi_dung(chu: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", bo_dau(chu))
+
+
+def chuan_bi_phu_luc(conn: sqlite3.Connection, doc_id: int, teps: list[str]) -> list[PhuLucMoi]:
+    """Đọc các tệp phụ lục, chưa ghi gì. Tệp không bắt đầu bằng tiêu đề phụ lục thì thêm dòng
+    'PHỤ LỤC (tệp đính kèm: <tên tệp>)' để tách được và người đọc biết nguồn."""
+    from pathlib import Path
+
+    from .extract import read_text
+    from .parser import _la_tieu_de_phu_luc
+
+    cu = _dau_noi_dung(toan_van_da_luu(conn, doc_id))
+    cuoi = conn.execute(
+        "SELECT loai FROM units WHERE doc_id = ? AND parent_id IS NULL ORDER BY thu_tu DESC LIMIT 1", (doc_id,)
+    ).fetchone()
+    sau_phan_ky = cuoi is not None and cuoi[0] in ("ket", "phu_luc", "mau", "chu_thich")
+    out: list[PhuLucMoi] = []
+    for tep in teps:
+        chu, cb = read_text(tep)
+        chu = chu.replace("\r\n", "\n").strip("\n")
+        dong = chu.split("\n")
+        dau = [i for i, x in enumerate(dong) if x.strip()][:6]
+        tieu_de = next((i for i in dau if _la_tieu_de_phu_luc(dong[i].strip())), None)
+        co_tieu_de = tieu_de is not None
+        ten = Path(tep).name
+        if co_tieu_de and not sau_phan_ky and not dong[tieu_de].strip().startswith("PHỤ LỤC"):
+            # Văn bản trong kho kết thúc bằng Điều (phần ký nằm trong Điều cuối): bộ tách chỉ nhận
+            # 'Phụ lục' viết thường sau phần ký, nên viết hoa chữ 'Phụ lục' ở dòng tiêu đề và ghi lại việc này.
+            dong[tieu_de] = re.sub(r"^(\s*)Phụ [lL]ục", r"\1PHỤ LỤC", dong[tieu_de])
+            chu = "\n".join(dong)
+            cb = cb + [f"Tệp {ten}: dòng tiêu đề 'Phụ lục' được viết hoa để tách phụ lục."]
+        if not co_tieu_de:
+            chu = f"PHỤ LỤC (tệp đính kèm: {ten})\n" + chu
+        mau = _dau_noi_dung(chu if co_tieu_de else chu.split("\n", 1)[1])
+        da_co = len(mau) >= 60 and mau[:2000] in cu
+        out.append(PhuLucMoi(ten, chu, cb, not co_tieu_de, da_co))
+    return out
+
+
+def nhap_phu_luc(conn: sqlite3.Connection, doc_id: int, phu_luc: list[PhuLucMoi]) -> tuple[str, str]:
+    """Nối phụ lục vào cuối nguyên văn đã lưu rồi tách lại. Không ghi nếu số Điều hoặc nội dung tìm kiếm giảm.
+    Trả về (trước, sau) như tach_lai."""
+    from .parser import parse_text
+
+    moi = [p for p in phu_luc if not p.da_co]
+    if not moi:
+        raise ValueError("Mọi tệp đều đã có trong kho, không có gì để nhập.")
+    doc = dict(conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone())
+
+    def dem() -> str:
+        rows = conn.execute("SELECT loai, count(*) FROM units WHERE doc_id = ? GROUP BY loai", (doc_id,))
+        return ", ".join(f"{loai} {n}" for loai, n in sorted(tuple(r) for r in rows))
+
+    truoc = dem()
+    toan_van = toan_van_da_luu(conn, doc_id).rstrip("\n") + "\n" + "\n".join(p.chu for p in moi)
+    parsed = parse_text(toan_van)
+    dieu_cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (doc_id,)).fetchone()[0]
+    dieu_moi = sum(1 for u in parsed.walk() if u.loai == "dieu")
+    if dieu_moi < dieu_cu:
+        raise GiamDieu(f"số Điều giảm từ {dieu_cu} còn {dieu_moi}")
+    so_pl = sum(1 for u in parsed.walk() if u.loai == "phu_luc")
+    if so_pl == 0:
+        raise ValueError("Không tách được phụ lục nào từ các tệp, không ghi.")
+    meta = {f: doc[f] for f in DOC_FIELDS}
+    cb = _RE_CB_TEP.sub("", _RE_CB_THIEU_PL.sub("", meta.get("canh_bao") or "")).strip()
+    ghi = f"Phụ lục nhập ngày {_now()[:10]} từ tệp: {', '.join(p.tep for p in moi)}."
+    them = [ghi] + [c for p in moi for c in p.canh_bao]
+    meta["canh_bao"] = " ".join(dict.fromkeys(filter(None, [cb, *them])))
+    meta["thieu_phu_luc"] = 0
+    upsert_document(conn, meta, parsed)
+    log(conn, doc_id, "nhap_phu_luc", f"{', '.join(p.tep for p in moi)}: {truoc} -> {dem()}")
     conn.commit()
     return truoc, dem()

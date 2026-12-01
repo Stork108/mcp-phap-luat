@@ -569,7 +569,9 @@ def _trich_muc(conn, doc, muc: str) -> str:
         # 'II.3.2' hiểu như 'II > 3.2'
         if len(phan) == 1 and (m := re.match(r"^([ivxl]+)\.(\d.*)$", phan[0])):
             phan = [m.group(1), m.group(2)]
-    if not phan or not phan[-1]:
+    if loai == ["phu_luc"] and not phan[-1]:
+        phan = [""]  # 'Phụ lục' không số: phụ lục duy nhất của văn bản
+    elif not phan or not phan[-1]:
         return _the_van_ban(doc) + f"\n\nKhông hiểu đề mục '{muc}'."
     rows = conn.execute(
         f"SELECT * FROM units WHERE doc_id = ? AND loai IN ({','.join('?' * len(loai))}) ORDER BY thu_tu",
