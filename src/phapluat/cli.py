@@ -208,14 +208,77 @@ def _tach_lai(conn, a) -> int:
                 giam += 1
         else:
             cu = conn.execute("SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'dieu'", (d["id"],)).fetchone()[0]
-            moi = sum(1 for u in parse_text(toan_van_da_luu(conn, d["id"])).walk() if u.loai == "dieu")
+            pl_cu = conn.execute(
+                "SELECT count(*) FROM units WHERE doc_id = ? AND loai = 'phu_luc'", (d["id"],)
+            ).fetchone()[0]
+            don_vi = list(parse_text(toan_van_da_luu(conn, d["id"])).walk())
+            moi = sum(1 for u in don_vi if u.loai == "dieu")
+            pl_moi = sum(1 for u in don_vi if u.loai == "phu_luc")
             canh = "  (GIẢM ĐIỀU: sẽ bỏ qua nếu không cho phép riêng)" if moi < cu else ""
-            print(f"SẼ TÁCH LẠI {ten}: Điều {cu} -> {moi}{canh}")
+            print(f"SẼ TÁCH LẠI {ten}: Điều {cu} -> {moi}, Phụ lục {pl_cu} -> {pl_moi}{canh}")
             giam += moi < cu
     if a.xac_nhan:
         print(f"Xong: {ok} văn bản tách lại, {giam} bỏ qua vì giảm số Điều hoặc nội dung tìm kiếm được.")
     else:
         print(f"{len(ds)} văn bản, {giam} sẽ giảm số Điều. Chưa ghi gì. Thêm --xac-nhan để tách lại.")
+    return 0
+
+
+def _nhap_phu_luc(conn, a) -> int:
+    from .store import GiamDieu, chuan_bi_phu_luc, find_documents, nhap_phu_luc
+
+    rows = find_documents(conn, a.so, a.co_quan)
+    if a.tinh:
+        from .textnorm import bo_dau
+
+        rows = [r for r in rows if bo_dau(a.tinh) in bo_dau(r["tinh_hien_nay"] or "")]
+    if len(rows) != 1:
+        print(f"{a.so}: tìm thấy {len(rows)} văn bản, cần đúng 1 (thêm --co-quan hoặc --tinh).")
+        for r in rows:
+            print(f"    {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | {r['tinh_hien_nay'] or 'trung ương'}")
+        return 1
+    d = rows[0]
+    ten = f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']})"
+    try:
+        ds = chuan_bi_phu_luc(conn, d["id"], a.tep)
+    except Exception as e:  # noqa: BLE001 - báo lỗi đọc tệp rõ ràng, không ghi gì
+        print(f"LỖI đọc tệp: {e}")
+        return 1
+    for p in ds:
+        dong_dau = next((x.strip() for x in p.chu.split("\n") if x.strip()), "")
+        trang_thai = "ĐÃ CÓ TRONG KHO, bỏ qua" if p.da_co else f"{len(p.chu)} ký tự, tiêu đề: {dong_dau[:80]}"
+        print(f"  {p.tep}: {trang_thai}")
+        for c in p.canh_bao:
+            print(f"     Cảnh báo: {c}")
+    if not a.xac_nhan:
+        print(f"Chưa ghi gì vào {ten}. Thêm --xac-nhan để nhập.")
+        return 0
+    try:
+        truoc, sau = nhap_phu_luc(conn, d["id"], ds)
+    except (GiamDieu, ValueError) as e:
+        print(f"KHÔNG GHI {ten}: {e}")
+        return 1
+    print(f"ĐÃ NHẬP PHỤ LỤC {ten}: {truoc} -> {sau}")
+    return 0
+
+
+def _ra_soat_phu_luc(conn, a) -> int:
+    from .store import ra_soat_phu_luc
+
+    kq = ra_soat_phu_luc(conn, ghi=a.xac_nhan)
+    con_thieu = [(d, t) for d, t in kq if t]
+    for d, t in kq:
+        print(f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']}): " + (("thiếu " + ", ".join(t)) if t else "đã đủ phụ lục"))
+    if a.tep:
+        with open(a.tep, "w", encoding="utf-8") as f:
+            f.write("so_ky_hieu\tco_quan_ban_hanh\ttinh_hien_nay\tphu_luc_thieu\turl\n")
+            for d in conn.execute("SELECT * FROM documents WHERE thieu_phu_luc = 1 ORDER BY so_ky_hieu"):
+                from .phuluc import nhan_thieu_tu_canh_bao
+
+                f.write(f"{d['so_ky_hieu']}\t{d['co_quan_ban_hanh']}\t{d['tinh_hien_nay'] or ''}\t"
+                        f"{', '.join(nhan_thieu_tu_canh_bao(d['canh_bao'])) or 'chưa rõ tên'}\t{d['url_goc'] or ''}\n")
+    print(f"{len(kq)} văn bản thay đổi ({len(con_thieu)} còn thiếu phụ lục). "
+          + ("Đã ghi." if a.xac_nhan else "Chưa ghi gì. Thêm --xac-nhan để ghi."))
     return 0
 
 
@@ -301,6 +364,21 @@ def main(argv: list[str] | None = None) -> int:
         help="vẫn ghi khi số Điều giảm (chỉ dùng kèm số ký hiệu cụ thể, sau khi đã xem lại)",
     )
     p = sub.add_parser(
+        "nhap-phu-luc",
+        help="nhập phụ lục từ tệp đính kèm (.docx, .pdf, .xlsx) vào văn bản đã có trong kho",
+    )
+    p.add_argument("so", help="số ký hiệu văn bản đã có trong kho")
+    p.add_argument("tep", nargs="+", help="các tệp phụ lục, theo đúng thứ tự trong văn bản")
+    p.add_argument("--co-quan", help="lọc theo cơ quan ban hành (khi số ký hiệu trùng)")
+    p.add_argument("--tinh", help="lọc theo tỉnh hiện nay (khi số ký hiệu trùng giữa các tỉnh)")
+    p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ đọc tệp và báo trước)")
+    p = sub.add_parser(
+        "ra-soat-phu-luc",
+        help="ghi tên phụ lục văn bản có nhắc tới mà kho chưa có (để biết cần tải tệp nào); không tách lại",
+    )
+    p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ liệt kê)")
+    p.add_argument("--tep", help="ghi danh sách văn bản còn thiếu phụ lục ra tệp TSV")
+    p = sub.add_parser(
         "cap-nhat-hieu-luc",
         help="đọc lại trang vbpl.vn của văn bản trong kho để cập nhật tình trạng hiệu lực (chạy định kỳ trên máy)",
     )
@@ -343,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     # Các chế độ chỉ xem không được sửa tệp kho (kể cả đổi sang WAL hay tạo bảng).
     chi_xem = (
         (a.cmd == "cap-nhat-hieu-luc" and a.chi_xem)
-        or (a.cmd in ("tach-lai", "xoa") and not a.xac_nhan)
+        or (a.cmd in ("tach-lai", "xoa", "nhap-phu-luc", "ra-soat-phu-luc") and not a.xac_nhan)
         or a.cmd == "thong-ke"
     )
     conn = connect(read_only=True, immutable=False) if chi_xem else connect()
@@ -353,6 +431,10 @@ def main(argv: list[str] | None = None) -> int:
         return _xoa(conn, a)
     if a.cmd == "tach-lai":
         return _tach_lai(conn, a)
+    if a.cmd == "nhap-phu-luc":
+        return _nhap_phu_luc(conn, a)
+    if a.cmd == "ra-soat-phu-luc":
+        return _ra_soat_phu_luc(conn, a)
     if a.cmd == "cap-nhat-hieu-luc":
         return _cap_nhat_hieu_luc(conn, a)
     if a.cmd == "nhap":

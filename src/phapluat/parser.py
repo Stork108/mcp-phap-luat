@@ -47,7 +47,10 @@ RE_TIEU_MUC = re.compile(r"^(TIỂU MỤC|Tiểu mục)\s+(\d+)\b\.?\s*(.*)$")
 RE_DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
 RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.(?:\[\d+\]\s*|\s+)\S")  # "1.[5] ..." trong văn bản hợp nhất
 RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)(?:\[\d+\]\s*|\s+)\S")
-RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
+RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục|Phụ Lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
+RE_PHU_LUC_SO = re.compile(
+    r"^(?:Phụ lục|Phụ Lục)\s*([IVXLCDM]+[A-Za-z]?(?![A-Za-zÀ-ỹ])|\d+[a-z]?(?:\.\d+)*)?\s*[.:]?\s*(.*)$"
+)
 RE_MAU = re.compile(r"^(MẪU SỐ|Mẫu số)\s*[:.]?\s*(\d+[0-9A-Za-zĐđ./\-]*)\s*[.:]?\s*(.*)$")
 RE_CHU_THICH = re.compile(r"^\[\d+\]")
 RE_KET = re.compile(r"^(Nơi nhận\s*:|XÁC THỰC VĂN BẢN HỢP NHẤT|.{0,40}(này|này đã) (được|đã được) Quốc hội .*thông qua)")
@@ -128,6 +131,42 @@ def _is_title_line(line: str) -> bool:
     return bool(letters) and sum(c.isupper() for c in letters) / len(letters) > 0.8
 
 
+def _la_tieu_de_phu_luc(s: str) -> re.Match | None:
+    """Dòng tiêu đề phụ lục. 'PHỤ LỤC ...' viết hoa luôn là tiêu đề; 'Phụ lục I' viết thường (vbpl.vn
+    hay hiển thị vậy) chỉ là tiêu đề khi đứng riêng: không kèm gì, kèm tên viết hoa, hoặc '(Kèm theo ...)'.
+    Câu thường như 'Phụ lục kèm theo Quy chế này gồm...' không phải tiêu đề."""
+    if s.startswith("PHỤ LỤC"):
+        return RE_PHU_LUC.match(s)
+    if len(s) > 200:
+        return None
+    m = RE_PHU_LUC_SO.match(s)
+    if not m:
+        return None
+    rest = re.sub(r"^(\[\d+\]\s*)+", "", m.group(2).strip())  # 'Phụ lục IV[5]' trong văn bản hợp nhất
+    if not rest or rest.startswith("(") or _is_title_line(rest):
+        return m
+    return None
+
+
+RE_DONG_KY = re.compile(
+    r"^(\(Đã ký\)|\(đã ký\)|(KT|TM|Q|TL|TUQ)\.\s+\S|(PHÓ )?THỦ TƯỚNG$|(THỨ|BỘ) TRƯỞNG$|(PHÓ )?CHỦ TỊCH( QUỐC HỘI)?$)"
+)
+RE_KEM_THEO_PL = re.compile(r"^\((Ban hành )?[Kk]èm theo\b")
+
+
+def _co_kem_theo_phia_sau(lines: list[str], i: int) -> bool:
+    """Trong 3 dòng có chữ ngay sau dòng i có '(Ban hành kèm theo ...)' / '(Kèm theo ...)': dấu hiệu
+    chắc chắn của tiêu đề phụ lục, kể cả khi phụ lục đứng trước khối xác thực của văn bản hợp nhất."""
+    sau = [x.strip() for x in lines[i + 1 : i + 8] if x.strip()][:3]
+    return any(RE_KEM_THEO_PL.match(x) for x in sau)
+
+
+def _mo_phu_luc(m: re.Match) -> "Unit":
+    if m.re is RE_PHU_LUC:
+        return Unit("phu_luc", m.group(2), m.group(3) or None)
+    return Unit("phu_luc", m.group(1), re.sub(r"^(\[\d+\]\s*)+", "", m.group(2).strip()) or None)
+
+
 def parse_text(text: str) -> ParsedDocument:
     text = nfc(text).replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = text.split("\n")
@@ -163,15 +202,31 @@ def parse_text(text: str) -> ParsedDocument:
                 return u
         return None
 
-    for line in raw_lines:
+    da_ky = False  # đã gặp dòng ký (phần ký nằm trong Điều cuối khi văn bản không có 'Nơi nhận')
+    for i_dong, line in enumerate(raw_lines):
         s = line.strip()
         # Khối ký thường là bảng chuyển thành chữ: " | XÁC THỰC VĂN BẢN HỢP NHẤT"
         s_ket = re.sub(r"^\|\s*", "", s)
         opened: Unit | None = None
+        if started and s and RE_DONG_KY.match(s):
+            da_ky = True
 
         if s:
-            m_pl = RE_PHU_LUC.match(s)
+            m_pl = _la_tieu_de_phu_luc(s)
+            if m_pl and not s.startswith("PHỤ LỤC") and not (
+                started
+                and (
+                    (stack and stack[0].loai in ("ket", "phu_luc", "mau", "chu_thich"))
+                    or da_ky
+                    or _co_kem_theo_phia_sau(raw_lines, i_dong)
+                )
+            ):
+                m_pl = None  # 'Phụ lục' viết thường chỉ nhận sau phần ký, giữa các phụ lục, hoặc có '(Kèm theo...)'
             m_mau = RE_MAU.match(s)
+            if in_phu_luc and s_ket.startswith("XÁC THỰC VĂN BẢN HỢP NHẤT"):
+                # Văn bản hợp nhất đặt phụ lục trước khối xác thực: khối xác thực và chú thích không thuộc phụ lục.
+                in_phu_luc = False
+                m_pl = m_mau = None
             if m_mau and started and len(s) <= 150 and stack and stack[0].loai in ("ket", "phu_luc", "mau"):
                 # Biểu mẫu kèm theo, sau phần ký: tách riêng từng mẫu (trong phụ lục thì là con của phụ lục).
                 opened = Unit("mau", m_mau.group(2), m_mau.group(3) or None)
@@ -184,8 +239,8 @@ def parse_text(text: str) -> ParsedDocument:
                     open_top(opened)
                 in_phu_luc = True
                 pending_title = None if opened.tieu_de else opened
-            elif m_pl and s.startswith("PHỤ LỤC") and started:
-                opened = Unit("phu_luc", m_pl.group(2), m_pl.group(3) or None)
+            elif m_pl and started:
+                opened = _mo_phu_luc(m_pl)
                 open_top(opened)
                 in_phu_luc = True
                 started = True
@@ -303,9 +358,11 @@ def _tach_de_muc(raw_lines: list[str]) -> list[Unit] | None:
     for line in raw_lines:
         s = line.strip()
         opened: Unit | None = None
-        if s and started and RE_PHU_LUC.match(s) and s.startswith("PHỤ LỤC"):
-            m = RE_PHU_LUC.match(s)
-            opened = Unit("phu_luc", m.group(2), m.group(3) or None)
+        m_pl = _la_tieu_de_phu_luc(s) if s and started else None
+        if m_pl and not s.startswith("PHỤ LỤC") and not tu_do:
+            m_pl = None  # 'Phụ lục' viết thường chỉ nhận sau phần ký hoặc giữa các phụ lục, mẫu
+        if m_pl:
+            opened = _mo_phu_luc(m_pl)
             stack = [opened]
             roots.append(opened)
             tu_do = True
