@@ -59,6 +59,21 @@ def log(conn: sqlite3.Connection, doc_id: int | None, su_kien: str, chi_tiet: st
     )
 
 
+def _doan_nhac_phu_luc(parsed: ParsedDocument) -> list[str]:
+    """Đoạn có thể nhắc tới phụ lục của chính văn bản: Điều, phần mở đầu, đề mục (không lấy phụ lục, mẫu)."""
+    return [
+        u.noi_dung for u in parsed.walk()
+        if u.loai in ("dieu", "mo_dau") or (u.loai == "de_muc" and u.parent is None)
+    ]
+
+
+def _danh_dau_phu_luc_thieu(meta: dict, parsed: ParsedDocument) -> dict:
+    from .phuluc import cap_nhat_meta, phu_luc_duoc_nhac
+
+    hien_co = [u.so for u in parsed.walk() if u.loai == "phu_luc"]
+    return cap_nhat_meta(meta, phu_luc_duoc_nhac(_doan_nhac_phu_luc(parsed)), hien_co)
+
+
 def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument) -> int:
     """Thêm hoặc thay thế một văn bản. Trả về id văn bản."""
     if not meta.get("so_ky_hieu"):
@@ -68,6 +83,7 @@ def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument
     meta.setdefault("ngay_thu_thap", _now()[:10])
     meta["la_hop_nhat"] = int(bool(meta.get("la_hop_nhat")) or "VBHN" in meta["so_ky_hieu"].upper())
     meta["thieu_phu_luc"] = int(bool(meta.get("thieu_phu_luc")))
+    meta = _danh_dau_phu_luc_thieu(meta, parsed)
     so_norm = chuan_hoa_so_ky_hieu(meta["so_ky_hieu"])
     cq_norm = chuan_hoa_ten_co_quan(meta["co_quan_ban_hanh"])
 
@@ -364,3 +380,33 @@ def nhap_phu_luc(conn: sqlite3.Connection, doc_id: int, phu_luc: list[PhuLucMoi]
     log(conn, doc_id, "nhap_phu_luc", f"{', '.join(p.tep for p in moi)}: {truoc} -> {dem()}")
     conn.commit()
     return truoc, dem()
+
+
+def ra_soat_phu_luc(conn: sqlite3.Connection, ghi: bool = False) -> list[tuple[sqlite3.Row, list[str]]]:
+    """Đọc lại từng văn bản trong kho (không tách lại): phụ lục được nhắc tới mà chưa có thì ghi tên vào
+    cảnh báo và bật cờ thieu_phu_luc; đã đủ thì xóa cảnh báo cũ. Trả về [(văn bản, tên phụ lục còn thiếu)]
+    cho các văn bản có thay đổi. Chỉ ghi khi ghi=True."""
+    from .phuluc import cap_nhat_meta, nhan_thieu_tu_canh_bao, phu_luc_duoc_nhac
+
+    out = []
+    for d in conn.execute("SELECT * FROM documents ORDER BY so_ky_hieu").fetchall():
+        doan = [
+            r[0] for r in conn.execute(
+                "SELECT noi_dung FROM units WHERE doc_id = ? AND (loai IN ('dieu', 'mo_dau') OR "
+                "(loai = 'de_muc' AND parent_id IS NULL))", (d["id"],)
+            )
+        ]
+        hien_co = [r[0] for r in conn.execute("SELECT so FROM units WHERE doc_id = ? AND loai = 'phu_luc'", (d["id"],))]
+        meta = cap_nhat_meta(dict(d), phu_luc_duoc_nhac(doan), hien_co)
+        if (meta.get("canh_bao") or None) == (d["canh_bao"] or None) and int(meta["thieu_phu_luc"]) == d["thieu_phu_luc"]:
+            continue
+        out.append((d, nhan_thieu_tu_canh_bao(meta.get("canh_bao"))))
+        if ghi:
+            conn.execute(
+                "UPDATE documents SET canh_bao = ?, thieu_phu_luc = ? WHERE id = ?",
+                (meta.get("canh_bao"), meta["thieu_phu_luc"], d["id"]),
+            )
+    if ghi and out:
+        log(conn, None, "ra_soat_phu_luc", f"{len(out)} văn bản")
+        conn.commit()
+    return out

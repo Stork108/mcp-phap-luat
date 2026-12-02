@@ -151,6 +151,15 @@ Nút "Tải về" trên vbpl.vn có reCAPTCHA và đi qua đường dẫn robots
 - Tệp không mở đầu bằng tiêu đề phụ lục được thêm dòng `PHỤ LỤC (tệp đính kèm: <tên tệp>)` để tách và ghi nguồn. Cảnh báo của văn bản ghi rõ ngày nhập và tên tệp.
 - Không ghi nếu làm giảm số Điều; nhập lại cùng tệp thì được nhận ra và bỏ qua.
 
+### Biết phụ lục nào còn thiếu
+
+```
+.venv\Scripts\phapluat ra-soat-phu-luc --tep phu-luc-thieu.tsv             # liệt kê, chưa ghi
+.venv\Scripts\phapluat ra-soat-phu-luc --tep phu-luc-thieu.tsv --xac-nhan  # ghi vào kho
+```
+
+Lệnh đọc các câu "Phụ lục ... (ban hành) kèm theo <văn bản> này" trong từng văn bản, so với phụ lục đã có, rồi ghi tên phụ lục còn thiếu vào cảnh báo. Khi tra cứu, MCP báo "Phụ lục chưa có trong bản đang lưu: Phụ lục I, Phụ lục II của văn bản ...", và khi hỏi trích một phụ lục còn thiếu thì báo rõ phụ lục đó nằm trong tệp đính kèm cần tải. Việc nạp và tách lại văn bản cũng tự cập nhật thông tin này.
+
 ## Cập nhật hiệu lực định kỳ
 
 Chạy trên máy (vbpl.vn chỉ truy cập được từ máy cá nhân), ví dụ mỗi tuần một lần:

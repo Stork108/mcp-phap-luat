@@ -262,6 +262,26 @@ def _nhap_phu_luc(conn, a) -> int:
     return 0
 
 
+def _ra_soat_phu_luc(conn, a) -> int:
+    from .store import ra_soat_phu_luc
+
+    kq = ra_soat_phu_luc(conn, ghi=a.xac_nhan)
+    con_thieu = [(d, t) for d, t in kq if t]
+    for d, t in kq:
+        print(f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']}): " + (("thiếu " + ", ".join(t)) if t else "đã đủ phụ lục"))
+    if a.tep:
+        with open(a.tep, "w", encoding="utf-8") as f:
+            f.write("so_ky_hieu\tco_quan_ban_hanh\ttinh_hien_nay\tphu_luc_thieu\turl\n")
+            for d in conn.execute("SELECT * FROM documents WHERE thieu_phu_luc = 1 ORDER BY so_ky_hieu"):
+                from .phuluc import nhan_thieu_tu_canh_bao
+
+                f.write(f"{d['so_ky_hieu']}\t{d['co_quan_ban_hanh']}\t{d['tinh_hien_nay'] or ''}\t"
+                        f"{', '.join(nhan_thieu_tu_canh_bao(d['canh_bao'])) or 'chưa rõ tên'}\t{d['url_goc'] or ''}\n")
+    print(f"{len(kq)} văn bản thay đổi ({len(con_thieu)} còn thiếu phụ lục). "
+          + ("Đã ghi." if a.xac_nhan else "Chưa ghi gì. Thêm --xac-nhan để ghi."))
+    return 0
+
+
 def _dong_goi(a) -> int:
     from .db import dong_goi
 
@@ -353,6 +373,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tinh", help="lọc theo tỉnh hiện nay (khi số ký hiệu trùng giữa các tỉnh)")
     p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ đọc tệp và báo trước)")
     p = sub.add_parser(
+        "ra-soat-phu-luc",
+        help="ghi tên phụ lục văn bản có nhắc tới mà kho chưa có (để biết cần tải tệp nào); không tách lại",
+    )
+    p.add_argument("--xac-nhan", action="store_true", help="thực sự ghi (mặc định chỉ liệt kê)")
+    p.add_argument("--tep", help="ghi danh sách văn bản còn thiếu phụ lục ra tệp TSV")
+    p = sub.add_parser(
         "cap-nhat-hieu-luc",
         help="đọc lại trang vbpl.vn của văn bản trong kho để cập nhật tình trạng hiệu lực (chạy định kỳ trên máy)",
     )
@@ -395,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     # Các chế độ chỉ xem không được sửa tệp kho (kể cả đổi sang WAL hay tạo bảng).
     chi_xem = (
         (a.cmd == "cap-nhat-hieu-luc" and a.chi_xem)
-        or (a.cmd in ("tach-lai", "xoa", "nhap-phu-luc") and not a.xac_nhan)
+        or (a.cmd in ("tach-lai", "xoa", "nhap-phu-luc", "ra-soat-phu-luc") and not a.xac_nhan)
         or a.cmd == "thong-ke"
     )
     conn = connect(read_only=True, immutable=False) if chi_xem else connect()
@@ -407,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
         return _tach_lai(conn, a)
     if a.cmd == "nhap-phu-luc":
         return _nhap_phu_luc(conn, a)
+    if a.cmd == "ra-soat-phu-luc":
+        return _ra_soat_phu_luc(conn, a)
     if a.cmd == "cap-nhat-hieu-luc":
         return _cap_nhat_hieu_luc(conn, a)
     if a.cmd == "nhap":

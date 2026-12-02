@@ -14,6 +14,7 @@ from datetime import date
 
 from . import status as st
 from .store import find_documents
+from .phuluc import NHAN_KHONG_SO, khop_nhan, nhan_thieu_tu_canh_bao
 from .textnorm import bo_dau
 
 TRANG_KY_TU = 15000  # độ dài mỗi trang khi lấy toàn văn
@@ -69,6 +70,9 @@ def _ten(doc: sqlite3.Row) -> str:
     return f"{loai} {ty}".strip()
 
 
+_RE_CB_THIEU = re.compile(r"\s*Chưa có trong bản đang lưu: [^.]*\(cần tải tệp đính kèm của văn bản [^)]*\)\.")
+
+
 def _the_van_ban(doc: sqlite3.Row, hom_nay: date | None = None) -> str:
     tt, ly_do = _tinh_trang(doc, hom_nay)
     lines = [
@@ -90,10 +94,19 @@ def _the_van_ban(doc: sqlite3.Row, hom_nay: date | None = None) -> str:
             f"Văn bản của tỉnh {doc['tinh_ban_hanh_goc']} trước sắp xếp; nay thuộc {doc['tinh_hien_nay']}."
             + (f" Phạm vi áp dụng: {doc['pham_vi_ap_dung']}." if doc["pham_vi_ap_dung"] else "")
         )
+    canh_bao = doc["canh_bao"] or ""
     if doc["thieu_phu_luc"]:
-        lines.append("Phụ lục chưa có trong bản đang lưu, cần đối chiếu bản gốc trên Công báo.")
-    if doc["canh_bao"]:
-        lines.append(f"Cảnh báo: {doc['canh_bao']}")
+        thieu = nhan_thieu_tu_canh_bao(canh_bao)
+        if thieu:
+            canh_bao = _RE_CB_THIEU.sub("", canh_bao).strip()
+            lines.append(
+                f"Phụ lục chưa có trong bản đang lưu: {', '.join(thieu)} của văn bản {doc['so_ky_hieu']}. "
+                "Không trích dẫn nội dung các phụ lục này khi chưa đối chiếu bản gốc (tệp đính kèm trên nguồn, Công báo)."
+            )
+        else:
+            lines.append("Phụ lục chưa có trong bản đang lưu, cần đối chiếu bản gốc trên Công báo.")
+    if canh_bao:
+        lines.append(f"Cảnh báo: {canh_bao}")
     src = doc["nguon"] or "chưa rõ"
     lines.append(
         f"Nguồn: {src}"
@@ -600,6 +613,16 @@ def _trich_muc(conn, doc, muc: str) -> str:
 
         cands = [r for r in cands if khop(r)]
     if not cands:
+        if loai == ["phu_luc"]:
+            thieu = [t for t in nhan_thieu_tu_canh_bao(doc["canh_bao"]) if khop_nhan(t, q) or (
+                not phan[-1] and t == NHAN_KHONG_SO)]
+            if thieu:
+                return _the_van_ban(doc) + (
+                    f"\n\n{thieu[0]} của văn bản {doc['so_ky_hieu']} chưa có trong bản đang lưu (văn bản có nhắc tới, "
+                    "phụ lục nằm trong tệp đính kèm). Cần tải tệp đính kèm từ nguồn"
+                    + (f" ({doc['url_goc']})" if doc["url_goc"] else "")
+                    + " hoặc Công báo để đối chiếu; không suy đoán nội dung phụ lục."
+                )
         return _the_van_ban(doc) + f"\n\nVăn bản này không có đề mục '{muc}'."
     if len(cands) > 1 and loai != ["de_muc"]:
         # Danh mục biểu mẫu (một dòng "Mẫu số 01: ...") và biểu mẫu thật cùng số: lấy biểu mẫu thật.

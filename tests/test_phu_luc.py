@@ -199,3 +199,91 @@ def test_lenh_nhap_phu_luc_mac_dinh_chi_xem(kho, tmp_path, capsys):
     assert "ĐÃ NHẬP PHỤ LỤC" in capsys.readouterr().out
     c3 = connect(db)
     assert c3.execute("SELECT count(*) FROM units WHERE loai = 'phu_luc'").fetchone()[0] == 1
+
+
+def test_phu_luc_duoc_nhac_va_thieu():
+    from phapluat.phuluc import phu_luc_duoc_nhac, phu_luc_thieu
+
+    doan = [
+        "Điều 3. Mẫu tờ khai quy định tại Phụ lục I, II và Phụ lục III ban hành kèm theo Thông tư này.",
+        "Điều 4. Danh mục tại Phụ lục V đến VII kèm theo Thông tư này.",
+        "Điều 5. Thực hiện theo Phụ lục II ban hành kèm theo Nghị định số 123/2020/NĐ-CP.",  # văn bản khác
+        "Điều 6. Biểu mức thu tại Phụ lục kèm theo Nghị quyết này.",
+    ]
+    nhac = phu_luc_duoc_nhac(doan)
+    assert nhac == ["I", "II", "III", "V", "VI", "VII", ""]
+    assert phu_luc_thieu(nhac, ["I", "III"]) == ["Phụ lục II", "Phụ lục V", "Phụ lục VI", "Phụ lục VII"]
+    assert phu_luc_thieu(["01", "02"], ["1"]) == ["Phụ lục 02"]
+    assert phu_luc_thieu([""], []) == ["Phụ lục (không đánh số)"]
+    # Có phụ lục không số (nhập từ tệp không tiêu đề): không suy được nhãn nào thiếu.
+    assert phu_luc_thieu(["I", "II"], [None]) == []
+
+
+def test_mcp_bao_ten_phu_luc_thieu(tmp_path):
+    c = connect(tmp_path / "t.db")
+    upsert_document(
+        c,
+        {"so_ky_hieu": "98/2099/NĐ-CP", "co_quan_ban_hanh": "Chính phủ", "loai_van_ban": "Nghị định",
+         "trich_yeu": "Quy định mức lương mẫu", "url_goc": "https://vbpl.vn/van-ban/chi-tiet/mau--1",
+         "canh_bao": "Văn bản nhắc tới phụ lục kèm theo nhưng toàn văn trên trang không có phụ lục."},
+        parse_text(ND.replace("tại Phụ lục ban hành", "tại Phụ lục I và Phụ lục II ban hành")),
+    )
+    doc = c.execute("SELECT * FROM documents").fetchone()
+    assert doc["thieu_phu_luc"] == 1
+    assert "không có phụ lục" not in doc["canh_bao"]
+    the = tools.trich_dieu_khoan(c, "98/2099/NĐ-CP", dieu="1")
+    assert "Phụ lục chưa có trong bản đang lưu: Phụ lục I, Phụ lục II của văn bản 98/2099/NĐ-CP" in the
+    kq = tools.trich_dieu_khoan(c, "98/2099/NĐ-CP", muc="Phụ lục II")
+    assert "Phụ lục II của văn bản 98/2099/NĐ-CP chưa có trong bản đang lưu" in kq
+    assert "https://vbpl.vn/van-ban/chi-tiet/mau--1" in kq
+
+
+def test_phu_luc_vbhn_truoc_khoi_xac_thuc_va_dong_ky_trong_dieu():
+    vbhn = """VĂN BẢN HỢP NHẤT
+Số: 9/2099/VBHN-VPQH
+
+LUẬT
+MẪU
+
+Điều 1. Phạm vi
+Danh mục tại Phụ lục I và Phụ lục IV ban hành kèm theo Luật này.
+Điều 2. Hiệu lực
+Chính phủ quy định chi tiết Điều này.
+Phụ lục I
+CÁC CHẤT CẤM MẪU
+(Ban hành kèm theo Luật số 99/2099/QH99)
+1 | Chất mẫu
+Phụ lục IV[5]
+DANH MỤC NGÀNH, NGHỀ MẪU
+1 | Ngành mẫu
+XÁC THỰC VĂN BẢN HỢP NHẤT
+CHỦ NHIỆM
+[5] Phụ lục này được thay thế mẫu.
+"""
+    p = parse_text(vbhn)
+    pl = [u for u in p.units if u.loai == "phu_luc"]
+    assert [(u.so, u.tieu_de) for u in pl] == [("I", "CÁC CHẤT CẤM MẪU"), ("IV", "DANH MỤC NGÀNH, NGHỀ MẪU")]
+    assert "XÁC THỰC" not in pl[1].noi_dung
+    assert [u.loai for u in p.units][-2:] == ["ket", "chu_thich"]
+
+    tt = """BỘ TÀI CHÍNH
+Số: 9/2099/TT-BTC
+
+THÔNG TƯ
+Mẫu
+
+Điều 1. Phạm vi
+Nhóm hàng hóa tại Phụ lục I kèm theo Thông tư này.
+Điều 2. Hiệu lực
+Thông tư này có hiệu lực mẫu./.
+KT. BỘ TRƯỞNG
+THỨ TRƯỞNG
+(Đã ký)
+Nguyễn Văn A
+Phụ lục I
+NHÓM HÀNG HÓA MẪU
+1 | Hàng mẫu
+"""
+    p = parse_text(tt)
+    assert [u.so for u in p.units if u.loai == "phu_luc"] == ["I"]
+    assert [u.so for u in p.walk() if u.loai == "dieu"] == ["1", "2"]
