@@ -23,7 +23,7 @@ Số ký hiệu văn bản địa phương thường trùng giữa nhiều tỉn
 Khi trả lời người dùng: nêu rõ số ký hiệu, Điều, Khoản; trích nguyên văn; nêu tình trạng hiệu lực.
 Nếu kết quả ghi 'Cần kiểm tra' hoặc có cảnh báo, phải nói rõ cho người dùng, không tự khẳng định."""
 
-mcp = FastMCP("phap-luat", instructions=INSTRUCTIONS)
+mcp = FastMCP("vanluat-mcp", instructions=INSTRUCTIONS)
 
 _conn: sqlite3.Connection | None = None
 
@@ -135,7 +135,7 @@ def tao_ung_dung_http():
                           (header 'Authorization: Bearer <token>').
       PHAPLUAT_MAT_KHAU   tùy chọn, ít nhất 12 ký tự: bật OAuth cho connector claude.ai (web, điện thoại);
                           đây là mật khẩu nhập ở trang đăng nhập.
-      PHAPLUAT_URL        bắt buộc khi bật OAuth: địa chỉ công khai, ví dụ https://phap-luat-xxxx.a.run.app
+      PHAPLUAT_URL        bắt buộc khi bật OAuth: địa chỉ công khai, ví dụ https://vanluat-mcp-xxxx.a.run.app
     """
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
     from mcp.server.transport_security import TransportSecuritySettings

@@ -1,4 +1,6 @@
-# MCP tra cứu văn bản pháp luật
+# VanLuat MCP – tra cứu văn bản pháp luật
+
+Tên dịch vụ: `vanluat-mcp` (tên máy chủ MCP, dịch vụ Cloud Run, Project ID Google Cloud). Kho mã, gói Python và lệnh `phapluat` giữ tên cũ để không phải cài lại.
 
 MCP server riêng để Claude tra cứu văn bản pháp luật Việt Nam từ kho dữ liệu của chị: tìm văn bản, xem mục lục, trích nguyên văn Điều/Khoản/Điểm, kiểm tra hiệu lực và văn bản liên quan.
 
@@ -191,14 +193,14 @@ Lệnh tạo bản sao gọn (không sửa kho đang dùng), kiểm tra toàn v�
 | --- | --- | --- |
 | `PHAPLUAT_TOKEN` | Có | Chuỗi ngẫu nhiên ít nhất 24 ký tự. Claude Code gửi kèm header `Authorization: Bearer <token>`. |
 | `PHAPLUAT_MAT_KHAU` | Để dùng trên claude.ai web và điện thoại | Mật khẩu ít nhất 12 ký tự, nhập ở trang đăng nhập khi thêm connector. Có biến này thì máy chủ bật OAuth. |
-| `PHAPLUAT_URL` | Khi có `PHAPLUAT_MAT_KHAU` | Địa chỉ https công khai của dịch vụ, ví dụ `https://phap-luat-xxxx.asia-southeast1.run.app` |
+| `PHAPLUAT_URL` | Khi có `PHAPLUAT_MAT_KHAU` | Địa chỉ https công khai của dịch vụ, ví dụ `https://vanluat-mcp-xxxx.asia-southeast1.run.app` |
 
 Đổi `PHAPLUAT_TOKEN` hoặc `PHAPLUAT_MAT_KHAU` thì mọi phiên đăng nhập cũ mất hiệu lực. Nhập sai mật khẩu 5 lần thì trang đăng nhập khóa 15 phút.
 
 ### 3. Triển khai (cần cài Google Cloud CLI và đã bật thanh toán)
 
 ```powershell
-gcloud config set project <mã dự án>
+gcloud config set project vanluat-mcp   # hoặc Project ID chị đã tạo
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
 
 # Lưu bí mật (gõ chuỗi rồi Enter, sau đó Ctrl+Z, Enter)
@@ -206,13 +208,13 @@ gcloud secrets create phapluat-token --data-file=-
 gcloud secrets create phapluat-mat-khau --data-file=-
 
 # Lần đầu: chỉ dùng token, để biết địa chỉ dịch vụ
-gcloud run deploy phap-luat --source . --region asia-southeast1 --allow-unauthenticated `
+gcloud run deploy vanluat-mcp --source . --region asia-southeast1 --allow-unauthenticated `
   --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 `
   --set-secrets PHAPLUAT_TOKEN=phapluat-token:latest
-gcloud run services describe phap-luat --region asia-southeast1 --format "value(status.url)"
+gcloud run services describe vanluat-mcp --region asia-southeast1 --format "value(status.url)"
 
 # Bật OAuth cho claude.ai (thay <địa chỉ> bằng địa chỉ vừa in ra)
-gcloud run services update phap-luat --region asia-southeast1 `
+gcloud run services update vanluat-mcp --region asia-southeast1 `
   --update-env-vars PHAPLUAT_URL=<địa chỉ> `
   --update-secrets PHAPLUAT_MAT_KHAU=phapluat-mat-khau:latest
 ```
@@ -225,8 +227,8 @@ Cập nhật kho: đóng gói lại (bước 1) rồi chạy lại lệnh `gclou
 
 ### 4. Kết nối
 
-- **claude.ai (web, điện thoại)**: Settings > Connectors > Add custom connector, nhập `<địa chỉ>/mcp`, để trống mục OAuth Client ID. Claude mở trang đăng nhập của máy chủ, nhập `PHAPLUAT_MAT_KHAU`, bấm "Cho phép truy cập".
-- **Claude Code**: `claude mcp add --transport http phap-luat <địa chỉ>/mcp --header "Authorization: Bearer <PHAPLUAT_TOKEN>"`
+- **claude.ai (web, điện thoại)**: Settings > Connectors > Add custom connector, đặt tên `VanLuat`, nhập `<địa chỉ>/mcp`, để trống mục OAuth Client ID. Claude mở trang đăng nhập của máy chủ, nhập `PHAPLUAT_MAT_KHAU`, bấm "Cho phép truy cập".
+- **Claude Code**: `claude mcp add --transport http vanluat-mcp <địa chỉ>/mcp --header "Authorization: Bearer <PHAPLUAT_TOKEN>"`
 
 Thử trên máy trước khi triển khai: `phapluat serve --http --port 8000` với các biến trên (đặt `PHAPLUAT_CHI_DOC=1` và `PHAPLUAT_DB` trỏ tới bản đóng gói để giống trên cloud).
 

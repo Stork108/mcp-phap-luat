@@ -186,12 +186,12 @@ class NhaCapQuyen:
         host = urlsplit(ru).netloc
         loi_html = f'<p class="loi">{html.escape(loi)}</p>' if loi else ""
         body = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Đăng nhập Pháp luật</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Đăng nhập VanLuat</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:420px;margin:48px auto;padding:0 16px;color:#222;background:#fafafa}}
 input,button{{font-size:16px;padding:10px;width:100%;box-sizing:border-box;margin-top:8px}}
 button{{background:#1d4ed8;color:#fff;border:0;border-radius:6px;cursor:pointer}}.loi{{color:#b91c1c}}
 .nho{{color:#666;font-size:14px}}</style></head><body>
-<h2>Kho tra cứu pháp luật</h2>
+<h2>VanLuat – kho tra cứu pháp luật</h2>
 <p>Ứng dụng <b>{html.escape(ten or "không tên")}</b> xin quyền tra cứu kho văn bản.</p>
 <p class="nho">Sau khi đăng nhập sẽ chuyển về: {html.escape(host)}</p>
 {loi_html}
