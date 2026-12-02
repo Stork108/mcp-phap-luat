@@ -287,3 +287,19 @@ NHÓM HÀNG HÓA MẪU
     p = parse_text(tt)
     assert [u.so for u in p.units if u.loai == "phu_luc"] == ["I"]
     assert [u.so for u in p.walk() if u.loai == "dieu"] == ["1", "2"]
+
+
+def test_phu_luc_trong_ngoac_kep_va_dinh_kem():
+    from phapluat.phuluc import cap_nhat_meta, phu_luc_duoc_nhac
+
+    # Đính chính, sửa đổi: lời trích trong ngoặc kép nói về phụ lục của văn bản khác.
+    dinh_chinh = ["Điều 1. Đính chính khoản 2 Điều 5 như sau: “2. Thay mẫu số 01 bằng mẫu số 01 Phụ lục I "
+                  "ban hành kèm theo Thông tư này.”"]
+    assert phu_luc_duoc_nhac(dinh_chinh) == []
+    # Quyết định công bố thủ tục hành chính: 'chi tiết theo phụ lục đính kèm'.
+    assert phu_luc_duoc_nhac(["Điều 1. Công bố 01 thủ tục. Chi tiết theo phụ lục đính kèm."]) == [""]
+    # Không có câu nhắc phụ lục của chính văn bản: bỏ cờ đoán lúc thu thập, giữ cảnh báo khác.
+    meta = {"so_ky_hieu": "1/VBHN-X", "thieu_phu_luc": 1, "canh_bao": "Khác. Văn bản nhắc tới phụ lục kèm theo "
+            "nhưng toàn văn trên trang không có phụ lục."}
+    m = cap_nhat_meta(meta, [], [])
+    assert m["thieu_phu_luc"] == 0 and m["canh_bao"] == "Khác."

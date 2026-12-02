@@ -16,6 +16,8 @@ _RE_KEM_THEO_NAY = re.compile(
     re.I,
 )
 _RE_PL = re.compile(r"[Pp]hụ lục")
+_RE_TRICH = re.compile(r"“[^”]*”", re.S)
+_RE_DINH_KEM = re.compile(r"[Pp]hụ lục (?:đính kèm|kèm theo)\s*(?:[.;:,)]|$)")
 _RE_DANH_SACH = re.compile(
     rf"[Pp]hụ lục\s+({_NHAN}(?:\s*(?:,|và|đến|tới|-|–)\s*(?:[Pp]hụ lục\s+)?{_NHAN})*)"
 )
@@ -44,8 +46,15 @@ def phu_luc_duoc_nhac(cac_doan: list[str]) -> list[str]:
     là phụ lục kèm theo chính văn bản này. Giữ thứ tự xuất hiện, không trùng."""
     out: list[str] = []
     for doan in cac_doan:
+        # Phần trong ngoặc kép “...” là lời trích văn bản khác (sửa đổi, đính chính, chú thích VBHN):
+        # 'Phụ lục I ban hành kèm theo Thông tư này' trong đó là phụ lục của văn bản được trích, không phải của văn bản này.
+        doan = _RE_TRICH.sub(" ", doan)
         for cau in re.split(r"(?<=[.;:])\s+|\n", doan):
-            if not _RE_PL.search(cau) or not _RE_KEM_THEO_NAY.search(cau):
+            if not _RE_PL.search(cau):
+                continue
+            if not _RE_KEM_THEO_NAY.search(cau):
+                if _RE_DINH_KEM.search(cau) and "" not in out:
+                    out.append("")  # 'Chi tiết theo phụ lục đính kèm': phụ lục không đánh số của văn bản này
                 continue
             co_so = False
             for m in _RE_DANH_SACH.finditer(cau):
@@ -94,6 +103,13 @@ def cap_nhat_meta(meta: dict, duoc_nhac: list[str], hien_co: list[str | None]) -
     """Ghi tên phụ lục còn thiếu vào cảnh báo và cờ thieu_phu_luc. Chỉ đổi khi văn bản có nhắc tới phụ lục
     của chính nó; nếu không thấy câu nhắc nào thì giữ nguyên cờ và cảnh báo cũ."""
     if not duoc_nhac:
+        # Không có câu nào trong Điều nhắc tới phụ lục của chính văn bản: bỏ cờ và cảnh báo đoán từ toàn văn
+        # lúc thu thập (thường do câu trích văn bản khác, chú thích văn bản hợp nhất). Cảnh báo về tệp đính kèm giữ nguyên.
+        cb = meta.get("canh_bao") or ""
+        if _RE_THIEU_CU.search(cb) or _RE_THIEU_MOI.search(cb):
+            meta = dict(meta)
+            meta["canh_bao"] = _RE_THIEU_MOI.sub("", _RE_THIEU_CU.sub("", cb)).strip() or None
+            meta["thieu_phu_luc"] = 0
         return meta
     meta = dict(meta)
     thieu = phu_luc_thieu(duoc_nhac, hien_co)
