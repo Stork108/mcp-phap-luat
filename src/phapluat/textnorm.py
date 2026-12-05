@@ -11,14 +11,21 @@ import unicodedata
 _SPACE_RE = re.compile(r"\s+")
 
 
+# Chữ trông giống chữ tiếng Việt nhưng khác mã. Một số bản Word (ví dụ bản tải từ timluat.vn
+# của BLHS, BLTTHS) dùng chữ Eth "Ð" (U+00D0) thay cho "Đ" (U+0110), làm bộ tách bỏ sót
+# "Ðiều 317" và tìm kiếm "dieu" không khớp. Tiếng Việt không có chữ Eth nên đổi về đúng mã;
+# chữ hiển thị không đổi.
+_CHU_NHAM = str.maketrans({"\u00d0": "\u0110", "\u00f0": "\u0111"})
+
+
 def nfc(text: str) -> str:
-    """Đưa chuỗi về dạng Unicode NFC (dạng dựng sẵn), giữ nguyên chữ."""
-    return unicodedata.normalize("NFC", text)
+    """Đưa chuỗi về dạng Unicode NFC (dạng dựng sẵn) và sửa chữ Ð/ð nhầm mã thành Đ/đ."""
+    return unicodedata.normalize("NFC", text).translate(_CHU_NHAM)
 
 
 def bo_dau(text: str) -> str:
     """Bỏ dấu tiếng Việt và chuyển về chữ thường: 'Điều 5' -> 'dieu 5'."""
-    text = unicodedata.normalize("NFD", text)
+    text = unicodedata.normalize("NFD", text.translate(_CHU_NHAM))
     text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
     text = text.replace("đ", "d").replace("Đ", "D")
     return _SPACE_RE.sub(" ", text).strip().lower()
