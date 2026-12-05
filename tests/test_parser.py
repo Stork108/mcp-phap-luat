@@ -160,3 +160,30 @@ CHỦ NHIỆM
     assert "XÁC THỰC" not in dieu[1].noi_dung
     loai = [u.loai for u in p.units]
     assert loai[-3:] == ["ket", "chu_thich", "chu_thich"]
+
+
+def test_chu_eth_nham_ma_van_tach_dieu_va_tim_duoc():
+    """Bản Word dùng 'Ð' (U+00D0) thay 'Đ' (U+0110): vẫn tách được Điều và tìm 'dieu' khớp."""
+    from phapluat.textnorm import bo_dau
+
+    text = "BỘ LUẬT\nĐiều 316. Tội A\nNội dung A.\nÐiều 317. Tội B\nNội dung B.\nĐiều 318. Tội C\nNội dung C."
+    p = parse_text(text)
+    so = [u.so for u in p.walk() if u.loai == "dieu"]
+    assert so == ["316", "317", "318"]
+    dieu_317 = next(u for u in p.walk() if u.loai == "dieu" and u.so == "317")
+    assert dieu_317.noi_dung.startswith("Điều 317.")
+    assert bo_dau("Ðiều 5 ðất") == "dieu 5 dat"
+
+
+def test_dong_chi_co_dieu_khong_dau_cham():
+    """Hiến pháp, nghị quyết sửa đổi Hiến pháp ghi 'Điều 1' riêng một dòng, không có dấu chấm;
+    'Điều 9' trong ngoặc kép (nội dung sửa đổi) không bị tách thành Điều riêng."""
+    text = (
+        "NGHỊ QUYẾT\nQUYẾT NGHỊ:\nĐiều 1\nSửa đổi, bổ sung như sau:\n1. Sửa đổi Điều 9 như sau:\n"
+        "“Điều 9\n1. Nội dung mới.”;\nĐiều 2\n1. Nghị quyết này có hiệu lực từ ngày thông qua."
+    )
+    p = parse_text(text)
+    dieu = [u for u in p.walk() if u.loai == "dieu"]
+    assert [u.so for u in dieu] == ["1", "2"]
+    assert all(u.tieu_de is None for u in dieu)
+    assert "“Điều 9" in dieu[0].noi_dung

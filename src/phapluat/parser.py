@@ -44,7 +44,8 @@ RE_PHAN = re.compile(r"^(PHẦN|Phần)\s+(THỨ\s+|thứ\s+)?([A-ZÀ-Ỹa-zà-�
 RE_CHUONG = re.compile(r"^(CHƯƠNG|Chương)\s+([IVXLCDM]+|\d+)\b\.?\s*(.*)$")
 RE_MUC = re.compile(r"^(MỤC|Mục)\s+(\d+)\b\.?\s*(.*)$")
 RE_TIEU_MUC = re.compile(r"^(TIỂU MỤC|Tiểu mục)\s+(\d+)\b\.?\s*(.*)$")
-RE_DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*[.:]\s*(.*)$")
+# "Điều 5. Tên điều" hoặc dòng chỉ có "Điều 5" (Hiến pháp, nghị quyết sửa đổi Hiến pháp không có dấu chấm).
+RE_DIEU = re.compile(r"^Điều\s+(\d+[a-zđ]?)\s*(?:[.:]\s*(.*)|$)")
 RE_KHOAN = re.compile(r"^(\d+[a-zđ]?)\.(?:\[\d+\]\s*|\s+)\S")  # "1.[5] ..." trong văn bản hợp nhất
 RE_DIEM = re.compile(r"^([a-zđ])(\d?)\)(?:\[\d+\]\s*|\s+)\S")
 RE_PHU_LUC = re.compile(r"^(PHỤ LỤC|Phụ lục|Phụ Lục)\b\s*([IVXLCDM]+|\d+)?\s*[.:]?\s*(.*)$")
