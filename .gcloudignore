@@ -9,3 +9,18 @@ tests/
 *.egg-info/
 build/
 dist/
+# Tệp làm việc trên máy, không cần cho image
+.claude/
+.pytest_cache/
+VBPL/
+khao-sat*
+bao-cao*.md
+ds-*.md
+huong-dan-*.md
+*.log
+*.csv
+*.txt
+*.db.bak
+*.bak
+*.env
+.env*
