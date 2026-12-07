@@ -6,6 +6,8 @@ MCP server riêng để Claude tra cứu văn bản pháp luật Việt Nam từ
 
 Bản đặc tả: <https://claude.ai/artifact/Un2rHJ1M63b6XZveyEvpVa>
 
+Claude làm việc trên repo này (kể cả từ account khác): đọc [HUONG-DAN-CONG-TAC.md](HUONG-DAN-CONG-TAC.md) trước khi nạp văn bản hoặc sửa mã.
+
 ## Tình trạng hiện tại (bản 0.1)
 
 | Phần | Trạng thái |
