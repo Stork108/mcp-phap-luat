@@ -9,6 +9,20 @@ class UnsupportedFile(Exception):
     pass
 
 
+def _o_cua_hang(row, table) -> list:
+    """Các ô của một hàng bảng Word.
+
+    Một số bản Word (ví dụ Nghị định 96/2016/NĐ-CP tải từ timluat.vn) có ô gộp dọc trỏ tới
+    cột mà hàng trên không có, làm python-docx báo lỗi. Khi đó đọc thẳng từng ô của hàng.
+    """
+    try:
+        return list(row.cells)
+    except ValueError:
+        from docx.table import _Cell
+
+        return [_Cell(tc, table) for tc in row._tr.tc_lst]
+
+
 def _docx_text(path: Path) -> str:
     from docx import Document  # python-docx
     from docx.table import Table
@@ -25,7 +39,7 @@ def _docx_text(path: Path) -> str:
             table = Table(child, doc)
             for row in table.rows:
                 cells = []
-                for cell in row.cells:
+                for cell in _o_cua_hang(row, table):
                     t = cell.text.strip()
                     if not cells or cells[-1] != t:  # ô gộp lặp lại
                         cells.append(t)
