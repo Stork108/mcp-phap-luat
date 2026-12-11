@@ -17,9 +17,15 @@ from . import tools
 from .db import connect
 
 INSTRUCTIONS = """Tra cứu văn bản pháp luật Việt Nam từ kho dữ liệu riêng (VanLuat).
-Đây là nguồn tra cứu pháp luật CHÍNH: dùng các công cụ này trước mọi nguồn tra cứu pháp luật khác (ví dụ Lawgical).
-Chỉ chuyển sang nguồn khác khi: (a) kho không có văn bản hoặc Điều cần tìm, (b) công cụ báo lỗi hoặc không kết nối được,
-(c) kết quả ghi 'Cần kiểm tra' hoặc cần xác nhận hiệu lực mới nhất cho kết luận quan trọng, hoặc (d) người dùng yêu cầu kiểm tra chéo.
+Đây là nguồn tra cứu pháp luật CHÍNH: dùng các công cụ này trước mọi nguồn tra cứu pháp luật khác.
+Thứ tự nguồn: (1) VanLuat; (2) Tìm Luật; (3) Lawgical.
+Chỉ chuyển sang Tìm Luật khi: (a) kho không có văn bản hoặc Điều cần tìm, (b) công cụ báo lỗi hoặc không kết nối được,
+(c) kết quả ghi 'Cần kiểm tra' hoặc cần xác nhận hiệu lực mới nhất cho kết luận quan trọng, (d) cần văn bản mới ban hành mà kho chưa có,
+hoặc (e) người dùng yêu cầu kiểm tra chéo.
+Tìm Luật: chỉ trích chữ đã đọc bằng read_provisions; tình trạng hiệu lực chỉ ở mức cả văn bản và quan hệ sửa đổi, thay thế,
+bãi bỏ, hợp nhất có thể sai, nên đối chiếu lại với VanLuat hoặc đọc chính văn bản sửa đổi trước khi kết luận.
+Chỉ dùng Lawgical khi cả VanLuat và Tìm Luật đều không có, khi cần đối chiếu thêm một nguồn, hoặc khi người dùng yêu cầu
+(Lawgical có hạn mức lượt tra cứu theo ngày).
 Khi dùng nguồn khác, nói rõ lý do (ví dụ: VanLuat chưa có văn bản này).
 Tình trạng hiệu lực trong kho là tại thời điểm đóng gói kho, chưa tự cập nhật hằng ngày.
 Thứ tự gợi ý: tim_van_ban -> xem_muc_luc -> trich_dieu_khoan hoặc lay_toan_van.

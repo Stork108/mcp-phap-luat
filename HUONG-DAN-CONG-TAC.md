@@ -81,7 +81,7 @@ Lưu ý kỹ thuật:
 
 - Đọc nguyên văn điều khoản hiệu lực trước khi kết luận văn bản còn hay hết hiệu lực; ghi rõ căn cứ (số ký hiệu, Điều, Khoản).
 - Khi không chắc, ghi "cần kiểm tra" và hỏi Vân, thay vì khẳng định.
-- Tra pháp luật bằng connector VanLuat trước; chỉ dùng Lawgical khi VanLuat không có văn bản, khi kết quả VanLuat ghi "Cần kiểm tra", hoặc khi Vân yêu cầu, và nói rõ lý do.
+- Tra pháp luật theo thứ tự connector: VanLuat, rồi Tìm Luật (khi VanLuat không có văn bản, kết quả ghi "Cần kiểm tra", hoặc cần văn bản mới ban hành), rồi Lawgical (khi cả hai không có, cần đối chiếu thêm, hoặc Vân yêu cầu; Lawgical giới hạn lượt theo ngày). Nói rõ lý do mỗi khi dùng Tìm Luật hoặc Lawgical. Với Tìm Luật, đối chiếu lại tình trạng hiệu lực và quan hệ sửa đổi vì dữ liệu này có thể sai.
 - Tự quyết việc nhỏ; chỉ hỏi Vân khi cần thao tác tay hoặc quyết định lớn.
 - Sửa mã thì thêm hoặc cập nhật kiểm thử, chạy `pytest` trước khi mở PR.
 - Viết tiếng Việt có dấu; không dùng dấu gạch ngang dài (em dash), nếu cần dùng en dash (–).
