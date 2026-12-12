@@ -65,7 +65,7 @@ Các lệnh ghi vào kho mặc định chỉ xem trước; phải thêm `--xac-n
 ### 5a. Tải văn bản, phụ lục thủ công
 
 - **Ưu tiên tải từ timluat.vn.** Chỉ dùng Thư viện Pháp luật khi timluat.vn không có văn bản hoặc phụ lục cần tìm, và nói rõ lý do.
-- Tải bằng **Chrome ở chế độ không hỏi nơi lưu khi tải** (tắt "Hỏi vị trí lưu từng tệp trước khi tải xuống"), thư mục tải về là `C:\mcp-phap-luat-git\VBPL\timluat`.
+- Tải bằng **Chrome ở chế độ không hỏi nơi lưu khi tải** (tắt "Hỏi vị trí lưu từng tệp trước khi tải xuống"), thư mục tải về là `S:\MCP VanLuat\mcp-phap-luat\VBPL\timluat`.
 - Sau khi tải, kiểm tra tệp đã nằm đúng thư mục và mở được (không phải tệp `.tmp` dở dang), đối chiếu số ký hiệu và trích yếu trong tệp với văn bản cần nạp, rồi mới `nhap` hoặc `nhap-phu-luc`.
 - Đi chậm, tải từng văn bản; không tải hàng loạt bằng robot. Gặp captcha hoặc trang kiểm tra người dùng thì dừng và nhờ Vân.
 
