@@ -130,6 +130,8 @@ Mở lại Claude Code, gõ `/mcp` để thấy `phap-luat` đã kết nối.
 | `kiem_tra_hieu_luc` | Tình trạng hiệu lực của một hoặc nhiều văn bản |
 | `van_ban_lien_quan` | Văn bản căn cứ, hướng dẫn, sửa đổi, thay thế, hợp nhất |
 
+Số văn bản hợp nhất (`xx/VBHN-...`) và các số không có năm khác được đánh lại mỗi năm, nên kho lưu riêng các văn bản cùng số, cùng cơ quan nhưng khác năm ban hành. Khi tra mà có nhiều văn bản cùng số, ghi kèm năm ban hành sau số ký hiệu, ví dụ `113/VBHN-VPQH năm 2025` (dùng được cho các công cụ trên và các lệnh `xoa`, `tach-lai`, `nhap-phu-luc`). Lần đầu mở kho cũ bằng bản mã này, kho được nâng cấp tự động và sao lưu trước thành `data\phapluat.db.bak-truoc-nam-khoa`.
+
 ## Tách lại cấu trúc sau khi cập nhật mã
 
 Khi bộ tách cấu trúc được cải tiến (ví dụ tách biểu mẫu "Mẫu số..." khỏi Phần kết, tách văn bản không chia Điều theo đề mục I, II, 1.1), không cần tải lại văn bản:

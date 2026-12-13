@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -17,8 +18,9 @@ CREATE TABLE IF NOT EXISTS meta (
     value TEXT
 );
 
--- Thông tin văn bản. Nhận diện bằng cặp (số ký hiệu chuẩn hóa, cơ quan chuẩn hóa)
--- vì số ký hiệu có thể trùng giữa nhiều cơ quan (nhất là văn bản địa phương).
+-- Thông tin văn bản. Nhận diện bằng (số ký hiệu chuẩn hóa, cơ quan chuẩn hóa, năm khóa)
+-- vì số ký hiệu có thể trùng giữa nhiều cơ quan (nhất là văn bản địa phương), và số không có năm
+-- (văn bản hợp nhất 'xx/VBHN-VPQH', quyết định cá biệt) được đánh lại mỗi năm.
 CREATE TABLE IF NOT EXISTS documents (
     id                 INTEGER PRIMARY KEY,
     so_ky_hieu         TEXT NOT NULL,
@@ -43,7 +45,8 @@ CREATE TABLE IF NOT EXISTS documents (
     ngay_thu_thap      TEXT,
     canh_bao           TEXT,          -- cảnh báo hiển thị kèm kết quả
     thieu_phu_luc      INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (so_ky_hieu_norm, co_quan_norm)
+    nam_khoa           TEXT NOT NULL DEFAULT '',  -- năm ban hành nếu số ký hiệu không có năm, xem textnorm.nam_khoa
+    UNIQUE (so_ky_hieu_norm, co_quan_norm, nam_khoa)
 );
 CREATE INDEX IF NOT EXISTS idx_doc_so ON documents (so_ky_hieu_norm);
 
@@ -136,11 +139,78 @@ def connect(
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    cot = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
+    if "nam_khoa" not in cot:
+        nang_cap_nam_khoa(conn)
     conn.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
         (str(SCHEMA_VERSION),),
     )
+    conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version' AND CAST(value AS INTEGER) < ?",
+                 (str(SCHEMA_VERSION), SCHEMA_VERSION))
     conn.commit()
+
+
+def _bang_documents_moi() -> str:
+    """Câu CREATE TABLE documents trong SCHEMA (bản mới nhất)."""
+    dau = SCHEMA.index("CREATE TABLE IF NOT EXISTS documents (")
+    return SCHEMA[dau : SCHEMA.index(");", dau) + 2]
+
+
+def nang_cap_nam_khoa(conn: sqlite3.Connection) -> str | None:
+    """Nâng kho cũ (khóa (số, cơ quan)) lên khóa (số, cơ quan, năm khóa) để văn bản cùng số không có năm
+    nhưng khác năm ban hành (ví dụ 113/VBHN-VPQH năm 2025 và năm 2026) được lưu riêng.
+
+    SQLite không sửa được ràng buộc UNIQUE nên dựng lại bảng documents, giữ nguyên id (bảng units,
+    relations, units_fts trỏ tới id nên không đổi). Kho trên tệp được sao lưu trước thành
+    '<tên kho>.bak-truoc-nam-khoa'. Trả về đường dẫn bản sao lưu (None nếu kho trong bộ nhớ).
+    """
+    from .textnorm import nam_khoa
+
+    conn.commit()
+    sao_luu = None
+    tep = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if tep and conn.execute("SELECT count(*) FROM documents").fetchone()[0]:
+        sao_luu = f"{tep}.bak-truoc-nam-khoa"
+        if not os.path.exists(sao_luu):
+            dich = sqlite3.connect(sao_luu)
+            try:
+                conn.backup(dich)
+            finally:
+                dich.close()
+    cot = [r[1] for r in conn.execute("PRAGMA table_info(documents)")]
+    ds_cot = ", ".join(cot)
+    conn.create_function("_nam_khoa", 2, lambda so, ngay: nam_khoa(so or "", ngay), deterministic=True)
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            "BEGIN;\n"
+            + _bang_documents_moi().replace("CREATE TABLE IF NOT EXISTS documents (", "CREATE TABLE documents_moi (")
+            + f"\nINSERT INTO documents_moi ({ds_cot}, nam_khoa) "
+            f"SELECT {ds_cot}, _nam_khoa(so_ky_hieu, ngay_ban_hanh) FROM documents;\n"
+            "DROP TABLE documents;\n"
+            "ALTER TABLE documents_moi RENAME TO documents;\n"
+            "CREATE INDEX IF NOT EXISTS idx_doc_so ON documents (so_ky_hieu_norm);\n"
+            "COMMIT;"
+        )
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    loi = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if loi:
+        raise RuntimeError(f"Nâng cấp kho làm hỏng {len(loi)} liên kết khóa ngoại; khôi phục từ {sao_luu}.")
+    chi_tiet = "Khóa văn bản thêm năm ban hành cho số ký hiệu không có năm"
+    if sao_luu:
+        chi_tiet += f"; sao lưu: {os.path.basename(sao_luu)}"
+    conn.execute(
+        "INSERT INTO changelog (thoi_diem, doc_id, su_kien, chi_tiet) VALUES (?, NULL, ?, ?)",
+        (datetime.now().isoformat(timespec="seconds"), "nang_cap_kho", chi_tiet),
+    )
+    conn.commit()
+    return sao_luu
 
 
 def dong_goi(nguon: str | os.PathLike, dich: str | os.PathLike) -> dict:

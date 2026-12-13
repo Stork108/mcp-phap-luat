@@ -31,6 +31,7 @@ Tình trạng hiệu lực trong kho là tại thời điểm đóng gói kho, c
 Thứ tự gợi ý: tim_van_ban -> xem_muc_luc -> trich_dieu_khoan hoặc lay_toan_van.
 Khi tra bằng số ký hiệu, chỉ truyền số ký hiệu (ví dụ '59/2020/QH14'); khi tra bằng tên, chỉ truyền tên.
 Số ký hiệu văn bản địa phương thường trùng giữa nhiều tỉnh: luôn kiểm tra cơ quan ban hành.
+Số văn bản hợp nhất (xx/VBHN-...) được đánh lại mỗi năm: khi kết quả có nhiều văn bản cùng số, ghi kèm năm ban hành, ví dụ '113/VBHN-VPQH năm 2025'.
 Khi trả lời người dùng: nêu rõ số ký hiệu, Điều, Khoản; trích nguyên văn; nêu tình trạng hiệu lực.
 Nếu kết quả ghi 'Cần kiểm tra' hoặc có cảnh báo, phải nói rõ cho người dùng, không tự khẳng định."""
 
@@ -124,7 +125,10 @@ def trich_dieu_khoan(
 
 @mcp.tool()
 def kiem_tra_hieu_luc(danh_sach_so_ky_hieu: list[str]) -> str:
-    """Kiểm tra tình trạng hiệu lực của một hoặc nhiều văn bản theo số ký hiệu."""
+    """Kiểm tra tình trạng hiệu lực của một hoặc nhiều văn bản theo số ký hiệu.
+
+    Số không có năm (văn bản hợp nhất) có thể ghi kèm năm ban hành: '113/VBHN-VPQH năm 2025'.
+    """
     return tools.kiem_tra_hieu_luc(_db(), danh_sach_so_ky_hieu)
 
 
