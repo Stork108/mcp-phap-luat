@@ -58,9 +58,12 @@ def nhap_tep(conn, path: str, meta: dict) -> tuple[int, list[str]]:
         meta["canh_bao"] = " ".join(filter(None, [meta.get("canh_bao"), *notes]))
     if "PHỤ LỤC" not in text and "phụ lục" in text.lower() and "kèm theo" in text.lower():
         meta.setdefault("thieu_phu_luc", 1)
+    truoc = conn.execute("SELECT count(*) FROM documents").fetchone()[0]
     doc_id = upsert_document(conn, meta, parsed)
+    moi = conn.execute("SELECT count(*) FROM documents").fetchone()[0] > truoc
     n_dieu = sum(1 for u in parsed.walk() if u.loai == "dieu")
-    return doc_id, [f"{meta['so_ky_hieu']}: {n_dieu} điều"] + notes
+    cach = "thêm mới" if moi else f"ghi đè văn bản đã có (id {doc_id})"
+    return doc_id, [f"{meta['so_ky_hieu']}: {n_dieu} điều, {cach}"] + notes
 
 
 def _thu_thap_vbpl(conn, a) -> int:
@@ -142,9 +145,9 @@ def _xoa(conn, a) -> int:
             loi += 1
             continue
         if len(rows) > 1:
-            print(f"TRÙNG {so}: {len(rows)} văn bản, cần --co-quan để chọn:")
+            print(f"TRÙNG {so}: {len(rows)} văn bản, cần --co-quan (hoặc ghi kèm năm: '{so} năm 2025') để chọn:")
             for r in rows:
-                print(f"    {r['so_ky_hieu']} | {r['co_quan_ban_hanh']}")
+                print(f"    {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | ban hành {r['ngay_ban_hanh'] or 'chưa rõ'}")
             loi += 1
             continue
         r = rows[0]
@@ -235,7 +238,8 @@ def _nhap_phu_luc(conn, a) -> int:
     if len(rows) != 1:
         print(f"{a.so}: tìm thấy {len(rows)} văn bản, cần đúng 1 (thêm --co-quan hoặc --tinh).")
         for r in rows:
-            print(f"    {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | {r['tinh_hien_nay'] or 'trung ương'}")
+            print(f"    {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | {r['tinh_hien_nay'] or 'trung ương'}"
+                  f" | ban hành {r['ngay_ban_hanh'] or 'chưa rõ'}")
         return 1
     d = rows[0]
     ten = f"{d['so_ky_hieu']} ({d['co_quan_ban_hanh']})"

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .parser import ParsedDocument
-from .textnorm import bo_dau, chuan_hoa_so_ky_hieu, chuan_hoa_ten_co_quan
+from .textnorm import bo_dau, chuan_hoa_so_ky_hieu, chuan_hoa_ten_co_quan, nam_khoa, so_co_nam, tach_nam_khoi_so
 
 DOC_FIELDS = [
     "so_ky_hieu",
@@ -74,8 +74,46 @@ def _danh_dau_phu_luc_thieu(meta: dict, parsed: ParsedDocument) -> dict:
     return cap_nhat_meta(meta, phu_luc_duoc_nhac(_doan_nhac_phu_luc(parsed)), hien_co)
 
 
-def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument) -> int:
-    """Thêm hoặc thay thế một văn bản. Trả về id văn bản."""
+class TrungSoKhongRoNam(ValueError):
+    """Số ký hiệu không có năm, kho đã có văn bản cùng số khác năm, mà văn bản nạp vào thiếu ngày ban hành."""
+
+
+def _tim_van_ban_cu(conn: sqlite3.Connection, meta: dict, so_norm: str, cq_norm: str, nam: str):
+    """Văn bản trong kho mà văn bản nạp vào sẽ cập nhật (None: thêm mới).
+
+    Khóa là (số, cơ quan, năm khóa). Với số không có năm, bản ghi thiếu năm (thiếu ngày ban hành) chỉ được
+    coi là cùng văn bản khi trùng trích yếu, để văn bản hợp nhất cùng số khác năm không ghi đè lên nhau.
+    """
+    old = conn.execute(
+        "SELECT * FROM documents WHERE so_ky_hieu_norm = ? AND co_quan_norm = ? AND nam_khoa = ?",
+        (so_norm, cq_norm, nam),
+    ).fetchone()
+    if old is not None or so_co_nam(so_norm):
+        return old
+    cung_so = conn.execute(
+        "SELECT * FROM documents WHERE so_ky_hieu_norm = ? AND co_quan_norm = ? ORDER BY id", (so_norm, cq_norm)
+    ).fetchall()
+    ty = ten_day_du_norm(meta)
+    khop = [r for r in cung_so if (not nam or not r["nam_khoa"]) and ty and r["trich_yeu_norm"] == ty]
+    if len(khop) == 1:
+        return khop[0]
+    if not nam and cung_so:
+        ds = "; ".join(f"{r['so_ky_hieu']} ban hành {r['ngay_ban_hanh'] or 'chưa rõ ngày'}" for r in cung_so)
+        raise TrungSoKhongRoNam(
+            f"Số ký hiệu {meta['so_ky_hieu']} không có năm và kho đã có văn bản cùng số ({ds}). "
+            "Cần ngày ban hành (--ngay-ban-hanh) để biết là cập nhật văn bản nào hay thêm văn bản mới."
+        )
+    return None
+
+
+def upsert_document(
+    conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument, doc_id: int | None = None
+) -> int:
+    """Thêm hoặc thay thế một văn bản. Trả về id văn bản.
+
+    doc_id: cập nhật đúng văn bản này (tách lại, nhập phụ lục); bỏ trống thì tìm theo khóa
+    (số ký hiệu, cơ quan, năm khóa).
+    """
     if not meta.get("so_ky_hieu"):
         raise ValueError("Thiếu số ký hiệu văn bản.")
     meta = dict(meta)
@@ -86,14 +124,17 @@ def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument
     meta = _danh_dau_phu_luc_thieu(meta, parsed)
     so_norm = chuan_hoa_so_ky_hieu(meta["so_ky_hieu"])
     cq_norm = chuan_hoa_ten_co_quan(meta["co_quan_ban_hanh"])
+    nam = nam_khoa(so_norm, meta.get("ngay_ban_hanh"))
 
-    old = conn.execute(
-        "SELECT * FROM documents WHERE so_ky_hieu_norm = ? AND co_quan_norm = ?",
-        (so_norm, cq_norm),
-    ).fetchone()
+    if doc_id is not None:
+        old = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if old is None:
+            raise ValueError(f"Không có văn bản id {doc_id} trong kho.")
+    else:
+        old = _tim_van_ban_cu(conn, meta, so_norm, cq_norm, nam)
 
-    cols = DOC_FIELDS + ["so_ky_hieu_norm", "co_quan_norm", "trich_yeu_norm"]
-    values = [meta.get(f) for f in DOC_FIELDS] + [so_norm, cq_norm, ten_day_du_norm(meta)]
+    cols = DOC_FIELDS + ["so_ky_hieu_norm", "co_quan_norm", "trich_yeu_norm", "nam_khoa"]
+    values = [meta.get(f) for f in DOC_FIELDS] + [so_norm, cq_norm, ten_day_du_norm(meta), nam]
 
     if old is None:
         cur = conn.execute(
@@ -102,6 +143,14 @@ def upsert_document(conn: sqlite3.Connection, meta: dict, parsed: ParsedDocument
         )
         doc_id = cur.lastrowid
         log(conn, doc_id, "them_moi", meta["so_ky_hieu"])
+        if not so_co_nam(so_norm):
+            # Số không có năm vừa có thêm văn bản cùng số khác năm: quan hệ đã nối theo số tới văn bản cũ
+            # được nối lại, chỉ giữ khi xác định được năm của văn bản đích.
+            conn.execute(
+                "UPDATE relations SET dst_doc_id = NULL WHERE dst_doc_id IN "
+                "(SELECT id FROM documents WHERE so_ky_hieu_norm = ? AND id <> ?)",
+                (so_norm, doc_id),
+            )
     else:
         doc_id = old["id"]
         conn.execute(
@@ -175,14 +224,38 @@ def add_relation(
 _RE_SO_DIA_PHUONG = re.compile(r"(HĐND|UBND|HDND)", re.I)
 
 
+def _nam_cua(conn: sqlite3.Connection, doc_id: int) -> str:
+    return ((conn.execute("SELECT ngay_ban_hanh FROM documents WHERE id = ?", (doc_id,)).fetchone()[0]) or "")[:4]
+
+
+def _nam_sau_so(text: str, so_norm: str) -> str | None:
+    """Năm trong 'số 113/VBHN-VPQH ngày 27 tháng 8 năm 2025' (câu căn cứ ghi kèm quan hệ), nếu có."""
+    from .quanhe import chuan_hoa_chu
+
+    t = chuan_hoa_chu(text)
+    for m in re.finditer(r"\d{1,4}/[^\s,;()]+", t):
+        if chuan_hoa_so_ky_hieu(m.group(0)) != so_norm:
+            continue
+        n = re.match(
+            r"\s*,?\s*(?:ngày|ngay)\s+\d{1,2}\s*(?:[/.-]|tháng|thang)\s*\d{1,2}\s*(?:[/.-]|năm|nam)\s*((?:19|20)\d{2})",
+            t[m.end() : m.end() + 40], re.I,
+        )
+        if n:
+            return n.group(1)
+    return None
+
+
 def _link_relations(conn: sqlite3.Connection, _doc_id: int | None) -> None:
     """Nối quan hệ với văn bản đích khi văn bản đích đã có trong kho (khớp duy nhất)."""
     rows = conn.execute(
-        "SELECT r.id, r.dst_so_ky_hieu, r.dst_co_quan, d.tinh_hien_nay AS src_tinh FROM relations r "
+        "SELECT r.id, r.dst_so_ky_hieu, r.dst_co_quan, r.ghi_chu, d.tinh_hien_nay AS src_tinh FROM relations r "
         "LEFT JOIN documents d ON d.id = r.src_doc_id WHERE r.dst_doc_id IS NULL"
     ).fetchall()
     for r in rows:
-        so = chuan_hoa_so_ky_hieu(r["dst_so_ky_hieu"])
+        so_goc, nam = tach_nam_khoi_so(r["dst_so_ky_hieu"] or "")
+        so = chuan_hoa_so_ky_hieu(so_goc)
+        if nam is None and not so_co_nam(so):
+            nam = _nam_sau_so(r["ghi_chu"] or "", so)
         if r["dst_co_quan"]:
             cands = conn.execute(
                 "SELECT id, tinh_hien_nay FROM documents WHERE so_ky_hieu_norm = ? AND co_quan_norm = ?",
@@ -190,6 +263,10 @@ def _link_relations(conn: sqlite3.Connection, _doc_id: int | None) -> None:
             ).fetchall()
         else:
             cands = conn.execute("SELECT id, tinh_hien_nay FROM documents WHERE so_ky_hieu_norm = ?", (so,)).fetchall()
+        if len(cands) > 1 and not so_co_nam(so):
+            # Số không có năm (văn bản hợp nhất...) trùng giữa các năm: chỉ nối khi biết năm ban hành của đích.
+            if nam:
+                cands = [c for c in cands if _nam_cua(conn, c["id"]) == nam]
         if len(cands) > 1 and r["src_tinh"] and _RE_SO_DIA_PHUONG.search(r["dst_so_ky_hieu"] or ""):
             # Số ký hiệu địa phương trùng giữa các tỉnh (ví dụ 28/2025/NQ-HĐND): văn bản địa phương
             # nhắc số không kèm tên tỉnh thì chỉ nối khi đúng một văn bản cùng tỉnh hiện nay.
@@ -204,13 +281,20 @@ def find_documents(conn: sqlite3.Connection, query: str, co_quan: str | None = N
     Không bao giờ trả về văn bản 'gần giống' khi hỏi bằng số ký hiệu.
     """
     q = query.strip()
-    so = chuan_hoa_so_ky_hieu(q)
+    q_so, nam = tach_nam_khoi_so(q)
+    so = chuan_hoa_so_ky_hieu(q_so)
     params: list = [so]
     sql = "SELECT * FROM documents WHERE so_ky_hieu_norm = ?"
+    if nam and not so_co_nam(so):
+        # '113/VBHN-VPQH năm 2025': số không có năm, chọn theo năm ban hành.
+        sql += " AND substr(ngay_ban_hanh, 1, 4) = ?"
+        params.append(nam)
+    if nam:
+        q = q_so
     if co_quan:
         sql += " AND co_quan_norm LIKE ?"
         params.append(f"%{chuan_hoa_ten_co_quan(co_quan)}%")
-    rows = conn.execute(sql, params).fetchall()
+    rows = conn.execute(sql + " ORDER BY ngay_ban_hanh DESC, id", params).fetchall()
     if rows or "/" in q:
         return rows
     # Tìm theo tên: mọi từ của câu hỏi phải có trong trích yếu (hoặc tên đầy đủ).
@@ -284,7 +368,7 @@ def tach_lai(conn: sqlite3.Connection, doc_id: int, cho_phep_giam: bool = False)
     if tim_moi < tim_cu - 500 and not cho_phep_giam:
         raise GiamDieu(f"phần nội dung tìm kiếm được giảm từ {tim_cu} còn {tim_moi} ký tự")
     meta = {f: doc[f] for f in DOC_FIELDS}
-    upsert_document(conn, meta, parsed)
+    upsert_document(conn, meta, parsed, doc_id)
     log(conn, doc_id, "tach_lai", f"{truoc} -> {dem()}")
     conn.commit()
     return truoc, dem()
@@ -376,7 +460,7 @@ def nhap_phu_luc(conn: sqlite3.Connection, doc_id: int, phu_luc: list[PhuLucMoi]
     them = [ghi] + [c for p in moi for c in p.canh_bao]
     meta["canh_bao"] = " ".join(dict.fromkeys(filter(None, [cb, *them])))
     meta["thieu_phu_luc"] = 0
-    upsert_document(conn, meta, parsed)
+    upsert_document(conn, meta, parsed, doc_id)
     log(conn, doc_id, "nhap_phu_luc", f"{', '.join(p.tep for p in moi)}: {truoc} -> {dem()}")
     conn.commit()
     return truoc, dem()

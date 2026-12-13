@@ -15,7 +15,7 @@ from datetime import date
 from . import status as st
 from .store import find_documents
 from .phuluc import NHAN_KHONG_SO, khop_nhan, nhan_thieu_tu_canh_bao
-from .textnorm import bo_dau
+from .textnorm import bo_dau, so_co_nam
 
 TRANG_KY_TU = 15000  # độ dài mỗi trang khi lấy toàn văn
 
@@ -116,6 +116,22 @@ def _the_van_ban(doc: sqlite3.Row, hom_nay: date | None = None) -> str:
     return "\n".join(lines)
 
 
+def _goi_y_nam(rows) -> str:
+    """Nhắc ghi năm ban hành khi có văn bản cùng số không có năm (ví dụ văn bản hợp nhất) khác năm."""
+    nhom: dict[tuple[str, str], set[str]] = {}
+    for r in rows:
+        if not so_co_nam(r["so_ky_hieu_norm"]):
+            nhom.setdefault((r["so_ky_hieu"], r["co_quan_norm"]), set()).add((r["ngay_ban_hanh"] or "")[:4])
+    trung = [(so, sorted(n for n in ds if n)) for (so, _), ds in nhom.items() if len(ds) > 1]
+    if not trung:
+        return ""
+    so, nam = trung[0]
+    return (
+        f"\nSố {so} không có năm và được đánh lại mỗi năm: có {len(nam)} văn bản cùng số, ban hành các năm "
+        f"{', '.join(nam)}. Ghi kèm năm ban hành để chọn, ví dụ '{so} năm {nam[-1]}'."
+    )
+
+
 def _resolve(conn, van_ban: str, co_quan: str | None) -> tuple[sqlite3.Row | None, str | None]:
     rows = find_documents(conn, van_ban, co_quan)
     if not rows:
@@ -126,9 +142,13 @@ def _resolve(conn, van_ban: str, co_quan: str | None) -> tuple[sqlite3.Row | Non
         )
     if len(rows) > 1:
         rows = sorted(rows, key=lambda r: (r["la_hop_nhat"] or 0, r["ngay_ban_hanh"] or ""), reverse=True)
-        ds = "\n".join(f"- {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | {_ten(r)}" for r in rows[:20])
+        ds = "\n".join(
+            f"- {r['so_ky_hieu']} | {r['co_quan_ban_hanh']} | ban hành {_d(r['ngay_ban_hanh'])} | {_ten(r)}"
+            for r in rows[:20]
+        )
         return None, (
             f"Có {len(rows)} văn bản khớp '{van_ban}'. Hãy chọn lại bằng số ký hiệu và cơ quan ban hành:\n{ds}"
+            + _goi_y_nam(rows)
         )
     return rows[0], None
 
@@ -334,7 +354,7 @@ def tim_van_ban(
         rows = find_documents(conn, tu_khoa, co_quan)
         if not rows:
             return f"Không tìm thấy văn bản số '{tu_khoa}' trong kho."
-        return "\n\n".join(_the_van_ban(r) for r in rows)
+        return "\n\n".join(_the_van_ban(r) for r in rows) + _goi_y_nam(rows)
 
     q = _fts_query(tu_khoa)
     if not q:
@@ -717,6 +737,9 @@ def kiem_tra_hieu_luc(conn, danh_sach: list[str]) -> str:
                     for t in thay
                 )
             out.append(block)
+        goi_y = _goi_y_nam(rows)
+        if goi_y:
+            out[-1] += goi_y
     return "\n\n---\n\n".join(out)
 
 
