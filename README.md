@@ -227,7 +227,15 @@ Nếu tài khoản dịch vụ mặc định chưa có quyền đọc bí mật,
 
 `--allow-unauthenticated` chỉ để Google không chặn trước: máy chủ tự kiểm tra token hoặc OAuth với mọi yêu cầu tới `/mcp`. `--min-instances 0` để không tốn phí khi không dùng (lần gọi đầu sau thời gian nghỉ chậm vài giây). Nên đặt cảnh báo ngân sách tại Billing > Budgets & alerts.
 
-Cập nhật kho: đóng gói lại (bước 1) rồi chạy lại lệnh `gcloud run deploy ...` như lần đầu (bí mật và biến đã đặt được giữ nguyên).
+Cập nhật kho: đóng gói lại (bước 1) rồi triển khai lại bằng lệnh dưới đây. Không chép lại lệnh lần đầu: cờ `--set-secrets` thay **toàn bộ** danh sách bí mật, nên sẽ gỡ mất `PHAPLUAT_MAT_KHAU`, OAuth tắt và connector trên claude.ai báo lỗi khi đăng nhập lại. Dùng `--update-secrets` để giữ nguyên các bí mật và biến đã đặt:
+
+```powershell
+gcloud run deploy vanluat-mcp --source . --region asia-southeast1 --allow-unauthenticated `
+  --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 `
+  --update-secrets PHAPLUAT_TOKEN=phapluat-token:latest,PHAPLUAT_MAT_KHAU=phapluat-mat-khau:latest
+```
+
+Nếu lỡ làm mất `PHAPLUAT_MAT_KHAU`, gắn lại (không đổi giá trị): `gcloud run services update vanluat-mcp --region asia-southeast1 --update-secrets PHAPLUAT_MAT_KHAU=phapluat-mat-khau:latest`.
 
 ### 4. Kết nối
 

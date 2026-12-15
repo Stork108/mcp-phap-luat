@@ -60,7 +60,7 @@ Các lệnh ghi vào kho mặc định chỉ xem trước; phải thêm `--xac-n
 5. **Kiểm tra sau khi nạp:** `thong-ke`; đối chiếu trích yếu, số Điều với bản gốc; xem cảnh báo của từng văn bản; chạy `ra-soat-phu-luc` nếu văn bản có phụ lục.
 6. **Dọn kho theo mục 3:** văn bản cũ đã bị thay thế toàn bộ thì liệt kê kèm căn cứ, xóa bằng `phapluat xoa ... --ly-do "..." --xac-nhan` sau khi sao lưu. Trường hợp không chắc thì gửi Vân xem.
 7. **Báo cáo** cho Vân: đã nạp gì, đã xóa gì (kèm căn cứ), lỗi, văn bản cần tải thủ công, văn bản cần Vân xem.
-8. **Triển khai lại Cloud Run** để connector VanLuat có dữ liệu mới: `dong-goi --ghi-de` rồi chạy lại `gcloud run deploy` như hướng dẫn trong `README.md`. Nếu máy chưa đăng nhập gcloud hoặc không có quyền triển khai thì **báo Vân**, không tự tìm cách khác.
+8. **Triển khai lại Cloud Run** để connector VanLuat có dữ liệu mới: `dong-goi --ghi-de` rồi chạy lệnh triển khai lại (dùng `--update-secrets`, không dùng `--set-secrets`) như hướng dẫn "Cập nhật kho" trong `README.md`. Nếu máy chưa đăng nhập gcloud hoặc không có quyền triển khai thì **báo Vân**, không tự tìm cách khác.
 
 ### 5a. Tải văn bản, phụ lục thủ công
 
